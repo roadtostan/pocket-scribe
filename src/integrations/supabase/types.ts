@@ -414,6 +414,346 @@ export type Database = {
           },
         ]
       }
+      trip_booking_items: {
+        Row: {
+          booking_id: string
+          created_at: string
+          id: string
+          trip_item_id: string
+          updated_at: string
+        }
+        Insert: {
+          booking_id: string
+          created_at?: string
+          id?: string
+          trip_item_id: string
+          updated_at?: string
+        }
+        Update: {
+          booking_id?: string
+          created_at?: string
+          id?: string
+          trip_item_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_booking_items_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "trip_bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "trip_booking_items_trip_item_id_fkey"
+            columns: ["trip_item_id"]
+            isOneToOne: false
+            referencedRelation: "trip_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trip_bookings: {
+        Row: {
+          booking_date: string | null
+          category: string
+          created_at: string
+          expected_deposit_amount: number | null
+          id: string
+          name: string
+          notes: string | null
+          payment_arrangement: string
+          receipt_url: string | null
+          reference_number: string | null
+          supplier: string | null
+          total_price: number
+          trip_id: string
+          updated_at: string
+        }
+        Insert: {
+          booking_date?: string | null
+          category?: string
+          created_at?: string
+          expected_deposit_amount?: number | null
+          id?: string
+          name: string
+          notes?: string | null
+          payment_arrangement?: string
+          receipt_url?: string | null
+          reference_number?: string | null
+          supplier?: string | null
+          total_price?: number
+          trip_id: string
+          updated_at?: string
+        }
+        Update: {
+          booking_date?: string | null
+          category?: string
+          created_at?: string
+          expected_deposit_amount?: number | null
+          id?: string
+          name?: string
+          notes?: string | null
+          payment_arrangement?: string
+          receipt_url?: string | null
+          reference_number?: string | null
+          supplier?: string | null
+          total_price?: number
+          trip_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_bookings_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trip_days: {
+        Row: {
+          created_at: string
+          date: string
+          id: string
+          notes: string | null
+          trip_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          date: string
+          id?: string
+          notes?: string | null
+          trip_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          date?: string
+          id?: string
+          notes?: string | null
+          trip_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_days_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trip_items: {
+        Row: {
+          address: string | null
+          category: string
+          created_at: string
+          end_time: string | null
+          id: string
+          latitude: number | null
+          location: string | null
+          longitude: number | null
+          name: string
+          notes: string | null
+          sort_order: number
+          start_time: string | null
+          trip_day_id: string
+          updated_at: string
+        }
+        Insert: {
+          address?: string | null
+          category?: string
+          created_at?: string
+          end_time?: string | null
+          id?: string
+          latitude?: number | null
+          location?: string | null
+          longitude?: number | null
+          name: string
+          notes?: string | null
+          sort_order?: number
+          start_time?: string | null
+          trip_day_id: string
+          updated_at?: string
+        }
+        Update: {
+          address?: string | null
+          category?: string
+          created_at?: string
+          end_time?: string | null
+          id?: string
+          latitude?: number | null
+          location?: string | null
+          longitude?: number | null
+          name?: string
+          notes?: string | null
+          sort_order?: number
+          start_time?: string | null
+          trip_day_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_items_trip_day_id_fkey"
+            columns: ["trip_day_id"]
+            isOneToOne: false
+            referencedRelation: "trip_days"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trip_preparations: {
+        Row: {
+          created_at: string
+          due_date: string | null
+          id: string
+          is_complete: boolean
+          notes: string | null
+          sort_order: number
+          title: string
+          trip_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          due_date?: string | null
+          id?: string
+          is_complete?: boolean
+          notes?: string | null
+          sort_order?: number
+          title: string
+          trip_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          due_date?: string | null
+          id?: string
+          is_complete?: boolean
+          notes?: string | null
+          sort_order?: number
+          title?: string
+          trip_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_preparations_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trip_transactions: {
+        Row: {
+          booking_id: string | null
+          created_at: string
+          id: string
+          payment_stage: string | null
+          transaction_id: string
+          trip_id: string
+          trip_item_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          booking_id?: string | null
+          created_at?: string
+          id?: string
+          payment_stage?: string | null
+          transaction_id: string
+          trip_id: string
+          trip_item_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          booking_id?: string | null
+          created_at?: string
+          id?: string
+          payment_stage?: string | null
+          transaction_id?: string
+          trip_id?: string
+          trip_item_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_transactions_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "trip_bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "trip_transactions_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: true
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "trip_transactions_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "trip_transactions_trip_item_id_fkey"
+            columns: ["trip_item_id"]
+            isOneToOne: false
+            referencedRelation: "trip_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trips: {
+        Row: {
+          archived_at: string | null
+          budget: number | null
+          created_at: string
+          description: string | null
+          destination: string
+          end_date: string
+          id: string
+          name: string
+          start_date: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          archived_at?: string | null
+          budget?: number | null
+          created_at?: string
+          description?: string | null
+          destination: string
+          end_date: string
+          id?: string
+          name: string
+          start_date: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          archived_at?: string | null
+          budget?: number | null
+          created_at?: string
+          description?: string | null
+          destination?: string
+          end_date?: string
+          id?: string
+          name?: string
+          start_date?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
