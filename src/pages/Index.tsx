@@ -110,7 +110,7 @@ const Index = () => {
   return (
     <Layout>
       <div className="pt-2 pb-20">
-        <SpecialEventBanner />
+        {/* <SpecialEventBanner /> */}
         <HolidayCountdown />
         {/* Birthday Banner 
         <div className="mb-4 mx-4 relative overflow-hidden">
