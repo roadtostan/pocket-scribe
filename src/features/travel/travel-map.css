@@ -1,0 +1,17 @@
+.travel-map-marker {
+  align-items: center;
+  background-color: hsl(var(--primary));
+  border: 2px solid hsl(var(--background));
+  border-radius: 9999px;
+  box-shadow: 0 1px 5px hsl(var(--foreground) / 0.28);
+  color: hsl(var(--primary-foreground));
+  display: flex;
+  font-size: 12px;
+  font-weight: 700;
+  justify-content: center;
+}
+
+.travel-map-marker.is-active {
+  outline: 3px solid hsl(var(--ring) / 0.45);
+  transform: scale(1.12);
+}
