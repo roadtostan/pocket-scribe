@@ -23,6 +23,7 @@ export type Database = {
           name: string
           type: string
         }
+        ComputedFields: never
         Insert: {
           balance?: number
           book_id: string
@@ -56,6 +57,7 @@ export type Database = {
           name: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -79,6 +81,7 @@ export type Database = {
           sort_order: number | null
           type: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           icon: string
@@ -110,6 +113,7 @@ export type Database = {
           timezone: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           birthday_date: string
           created_at?: string
@@ -146,6 +150,7 @@ export type Database = {
           is_active: boolean
           name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_order?: number
@@ -177,6 +182,7 @@ export type Database = {
           is_active: boolean
           name: string
         }
+        ComputedFields: never
         Insert: {
           category_id: string
           created_at?: string
@@ -217,6 +223,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           category_id: string
           created_at?: string
@@ -259,6 +266,7 @@ export type Database = {
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           book_id: string
           created_at?: string
@@ -294,6 +302,7 @@ export type Database = {
           member_id: string
           type: string
         }
+        ComputedFields: never
         Insert: {
           account_id: string
           amount: number
@@ -361,6 +370,7 @@ export type Database = {
           member_id: string
           to_account_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           book_id: string
@@ -422,6 +432,7 @@ export type Database = {
           trip_item_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           booking_id: string
           created_at?: string
@@ -470,6 +481,7 @@ export type Database = {
           trip_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           booking_date?: string | null
           category?: string
@@ -521,6 +533,7 @@ export type Database = {
           trip_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           date: string
@@ -564,6 +577,7 @@ export type Database = {
           trip_day_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           category?: string
@@ -618,6 +632,7 @@ export type Database = {
           trip_id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           due_date?: string | null
@@ -661,6 +676,7 @@ export type Database = {
           trip_item_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           booking_id?: string | null
           created_at?: string
@@ -726,6 +742,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           archived_at?: string | null
           budget?: number | null
