@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import L, { type LatLngExpression } from 'leaflet';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
-import { ExternalLink, MapPin, Pencil } from 'lucide-react';
+import { ExternalLink, Pencil } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,7 +18,7 @@ interface TravelMapProps {
 
 const MapBounds = ({ points, selectedPoint }: { points: LatLngExpression[]; selectedPoint?: LatLngExpression }) => {
   const map = useMap();
-  useMemo(() => {
+  useEffect(() => {
     if (selectedPoint) map.setView(selectedPoint, Math.max(map.getZoom(), 12), { animate: true });
     else if (points.length > 1) map.fitBounds(points, { padding: [24, 24] });
     else if (points.length === 1) map.setView(points[0], 12);
@@ -60,14 +60,14 @@ const TravelMap = ({ trip, days, items, onEditItem }: TravelMapProps) => {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(220px,0.75fr)_minmax(0,1.5fr)]">
         <div className="max-h-[460px] divide-y overflow-y-auto rounded-md border">
-          {stops.length ? stops.map((item, index) => (
+      {stops.length ? stops.map((item, index) => (
             <div key={item.id} className={`flex items-start gap-3 p-3 ${selectedId === item.id ? 'bg-muted/70' : ''}`}>
               <Button variant={selectedId === item.id ? 'secondary' : 'outline'} size="icon" className="h-8 w-8 shrink-0" aria-label={`Highlight stop ${index + 1}`} onClick={() => setSelectedId(item.id)}>{index + 1}</Button>
-              <button type="button" onClick={() => setSelectedId(item.id)} className="min-w-0 flex-1 text-left">
+              <Button variant="ghost" onClick={() => setSelectedId(item.id)} className="h-auto min-w-0 flex-1 justify-start px-0 py-0 text-left">
                 <span className="block truncate text-sm font-medium">{item.name}</span>
                 <span className="block truncate text-xs capitalize text-muted-foreground">{item.location || item.address || item.category}</span>
                 <span className="mt-1 block text-xs text-muted-foreground">{dayDate.get(item.trip_day_id) ? format(parseISO(dayDate.get(item.trip_day_id) as string), 'EEE, d MMM') : ''}</span>
-              </button>
+              </Button>
               <Button variant="ghost" size="icon" aria-label={`Edit ${item.name}`} onClick={() => onEditItem(item)}><Pencil className="h-4 w-4" /></Button>
             </div>
           )) : (
@@ -95,7 +95,7 @@ const TravelMap = ({ trip, days, items, onEditItem }: TravelMapProps) => {
                     <br />
                     {item.location || item.address || item.category}
                     <br />
-                    <button className="mt-1 text-primary underline" type="button" onClick={() => onEditItem(item)}>Edit activity</button>
+                    <Button className="mt-1 h-auto px-0 py-0 text-primary underline" variant="link" size="sm" type="button" onClick={() => onEditItem(item)}>Edit activity</Button>
                   </Popup>
                 </Marker>
               );

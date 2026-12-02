@@ -2,32 +2,31 @@ import { CalendarDays, CircleDollarSign, Clock3, MapPin, WalletCards } from 'luc
 import { Card, CardContent } from '@/components/ui/card';
 import { format, parseISO } from 'date-fns';
 import { formatCurrency, formatTripDates, getTripStatus, summarizeBookings } from './travelUtils';
-import type { Trip, TripBooking, TripItem, LinkedExpense } from './types';
+import type { Trip, TripBooking, TripDay, TripItem, LinkedExpense } from './types';
 
 interface TravelOverviewProps {
   trip: Trip;
+  days: TripDay[];
   items: TripItem[];
   bookings: TripBooking[];
   expenses: LinkedExpense[];
   onEditItem: (item: TripItem) => void;
 }
 
-const TravelOverview = ({ trip, items, bookings, expenses, onEditItem }: TravelOverviewProps) => {
+const TravelOverview = ({ trip, days, items, bookings, expenses, onEditItem }: TravelOverviewProps) => {
   const bookingSummary = summarizeBookings(bookings, expenses);
   const actualSpent = expenses.reduce((sum, expense) => sum + expense.amount, 0);
   const status = getTripStatus(trip);
+  const dateByDay = new Map(days.map((day) => [day.id, day.date]));
+  const todayKey = format(new Date(), 'yyyy-MM-dd');
   const upcoming = items
-    .filter((item) => {
-      const day = item.trip_day_id;
-      return day;
-    })
+    .filter((item) => (dateByDay.get(item.trip_day_id) ?? '') >= todayKey)
     .sort((a, b) => {
-      const dateA = a.start_time ?? '';
-      const dateB = b.start_time ?? '';
-      return dateA.localeCompare(dateB);
+      const dateA = dateByDay.get(a.trip_day_id) ?? '';
+      const dateB = dateByDay.get(b.trip_day_id) ?? '';
+      return dateA.localeCompare(dateB) || (a.start_time ?? '').localeCompare(b.start_time ?? '');
     })
     .slice(0, 4);
-  const itemDates = new Map<string, string>();
 
   const cards = [
     { label: 'Trip dates', value: formatTripDates(trip.start_date, trip.end_date), icon: CalendarDays },
@@ -90,7 +89,7 @@ const TravelOverview = ({ trip, items, bookings, expenses, onEditItem }: TravelO
                   <span className="min-w-12 text-xs text-muted-foreground">{item.start_time?.slice(0, 5) || 'Any time'}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{item.name}</span>
-                    <span className="block text-xs capitalize text-muted-foreground">{item.category}{item.location ? ` · ${item.location}` : ''}</span>
+                    <span className="block text-xs text-muted-foreground">{dateByDay.get(item.trip_day_id) ? format(parseISO(dateByDay.get(item.trip_day_id) as string), 'EEE, d MMM') : ''}{item.start_time ? ` · ${item.start_time.slice(0, 5)}` : ''} · <span className="capitalize">{item.category}</span>{item.location ? ` · ${item.location}` : ''}</span>
                   </span>
                 </button>
               ))}
@@ -98,7 +97,6 @@ const TravelOverview = ({ trip, items, bookings, expenses, onEditItem }: TravelO
           ) : (
             <div className="rounded-md border border-dashed p-5 text-sm text-muted-foreground">Your itinerary is ready for its first activity.</div>
           )}
-          {itemDates.size > 0 && <span className="sr-only">{format(parseISO(trip.start_date), 'yyyy')}</span>}
         </section>
       </div>
     </div>

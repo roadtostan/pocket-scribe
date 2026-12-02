@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
 import { CalendarDays, Clock3, GripVertical, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
@@ -39,6 +39,9 @@ interface TravelItineraryProps {
   onSaveItem: (draft: ActivityDraft, item?: TripItem) => Promise<void>;
   onDeleteItem: (itemId: string) => Promise<void>;
   onReorder: (dayId: string, itemIds: string[]) => Promise<void>;
+  createDate?: string | null;
+  editItem?: TripItem | null;
+  onExternalActionHandled?: () => void;
 }
 
 const emptyDraft = (date: string): ActivityDraft => ({
@@ -46,7 +49,7 @@ const emptyDraft = (date: string): ActivityDraft => ({
   start_time: '', end_time: '', sort_order: 0, notes: '',
 });
 
-const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorder }: TravelItineraryProps) => {
+const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorder, createDate, editItem, onExternalActionHandled }: TravelItineraryProps) => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<TripItem | null>(null);
   const [draft, setDraft] = useState<ActivityDraft>(emptyDraft(trip.start_date));
@@ -67,6 +70,21 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
       .sort((a, b) => a.day.date.localeCompare(b.day.date))
       .map((group) => ({ ...group, items: group.items.sort((a, b) => a.sort_order - b.sort_order) }));
   }, [days, items]);
+
+  useEffect(() => {
+    if (!createDate) return;
+    setEditingItem(null);
+    setDraft(emptyDraft(createDate));
+    setErrorMessage('');
+    setDialogOpen(true);
+    onExternalActionHandled?.();
+  }, [createDate, onExternalActionHandled]);
+
+  useEffect(() => {
+    if (!editItem) return;
+    openEdit(editItem);
+    onExternalActionHandled?.();
+  }, [editItem, onExternalActionHandled]);
 
   const openNew = (date = trip.start_date) => {
     setEditingItem(null);

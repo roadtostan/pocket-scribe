@@ -82,14 +82,14 @@ const TravelCalendar = ({ trip, days, items, onAddItem, onEditItem }: TravelCale
               </div>
               <div className={mode === 'day' ? 'divide-y' : 'space-y-1'}>
                 {dayItems.map((item) => (
-                  <button
+                  <Button
                     key={item.id}
-                    type="button"
+                    variant="ghost"
                     onClick={() => onEditItem(item)}
-                    className="block w-full truncate rounded-sm bg-primary/10 px-1.5 py-1 text-left text-xs text-foreground hover:bg-primary/20"
+                    className="block h-auto w-full justify-start truncate rounded-sm bg-primary/10 px-1.5 py-1 text-left text-xs text-foreground hover:bg-primary/20"
                   >
                     {item.start_time ? `${item.start_time.slice(0, 5)} · ` : ''}{item.name}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
