@@ -14,6 +14,7 @@ import FilteredTransactions from "./pages/FilteredTransactions";
 import WandaBirthday from "./pages/WandaBirthday";
 import HolidayCountdownPage from "./pages/HolidayCountdownPage";
 import SpecialEvent from "./pages/SpecialEvent";
+import TravelPlanner from "./pages/TravelPlanner";
 import Auth from "./pages/Auth";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { FinanceProvider } from "./context/FinanceContext";
@@ -35,6 +36,7 @@ const App = () => (
             <Route path="/wanda-birthday" element={<ProtectedRoute><WandaBirthday /></ProtectedRoute>} />
             <Route path="/holiday-countdown" element={<ProtectedRoute><HolidayCountdownPage /></ProtectedRoute>} />
             <Route path="/special" element={<ProtectedRoute><SpecialEvent /></ProtectedRoute>} />
+            <Route path="/travel/:tripId?" element={<ProtectedRoute><TravelPlanner /></ProtectedRoute>} />
             <Route path="/add-transaction" element={<ProtectedRoute><AddTransaction /></ProtectedRoute>} />
             <Route path="/transactions/:date" element={<ProtectedRoute><DailyTransactionsPage /></ProtectedRoute>} />
             <Route path="/filtered-transactions/:filterType/:filterId/:transactionType/:month/:year" element={<ProtectedRoute><FilteredTransactions /></ProtectedRoute>} />

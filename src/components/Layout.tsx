@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { Book, Wallet, BarChart2, LogOut } from 'lucide-react';
+import { Book, Wallet, BarChart2, LogOut, Plane } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useFinance } from '@/context/FinanceContext';
 import { Button } from '@/components/ui/button';
@@ -49,6 +49,7 @@ const Layout = ({ children }: LayoutProps) => {
           <NavItem to="/" icon={<Book />} label="Home" />
           <NavItem to="/wallet" icon={<Wallet />} label="Wallet" />
           <NavItem to="/analysis" icon={<BarChart2 />} label="Analysis" />
+          <NavItem to="/travel" icon={<Plane />} label="Travel" />
         </div>
       </nav>
     </div>

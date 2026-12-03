@@ -69,7 +69,7 @@ type FinanceContextType = {
   session: Session | null;
   signOut: () => Promise<void>;
   
-  addTransaction: (transaction: Omit<TransactionType, 'id' | 'bookId'>) => void;
+  addTransaction: (transaction: Omit<TransactionType, 'id' | 'bookId'>) => Promise<string | null>;
   deleteTransaction: (id: string) => void;
   addCategory: (category: Omit<CategoryType, 'id' | 'sortOrder'>) => void;
   updateCategoryOrder: (categories: CategoryType[]) => Promise<void>;
@@ -141,6 +141,8 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
 
   const fetchData = async () => {
     try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
       const { data: booksData, error: booksError } = await supabase
         .from('books')
         .select('*');
@@ -175,7 +177,7 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
       } else {
         const { data: newBook, error: createBookError } = await supabase
           .from('books')
-          .insert({ name: 'Personal Finance' })
+          .insert({ name: 'Personal Finance', user_id: authData.user?.id ?? null })
           .select()
           .single();
           
@@ -407,7 +409,7 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
     ]);
   };
 
-  const addTransaction = async (transaction: Omit<TransactionType, 'id' | 'bookId'>) => {
+  const addTransaction = async (transaction: Omit<TransactionType, 'id' | 'bookId'>): Promise<string | null> => {
     try {
       if (transaction.type === 'income') {
         const { data: newBalance, error: accountError } = await supabase.rpc(
@@ -476,9 +478,12 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
         }]);
 
         await fetchAccountsForBook(currentBook.id);
+        return data.id;
       }
+      return null;
     } catch (error) {
       console.error('Error adding transaction:', error);
+      return null;
     }
   };
 
@@ -913,7 +918,7 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
     try {
       const { data, error } = await supabase
         .from('books')
-        .insert({ name })
+        .insert({ name, user_id: user?.id ?? null })
         .select()
         .single();
 
