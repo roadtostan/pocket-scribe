@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
 import { CalendarDays, Clock3, GripVertical, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -71,29 +72,14 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
       .map((group) => ({ ...group, items: group.items.sort((a, b) => a.sort_order - b.sort_order) }));
   }, [days, items]);
 
-  useEffect(() => {
-    if (!createDate) return;
-    setEditingItem(null);
-    setDraft(emptyDraft(createDate));
-    setErrorMessage('');
-    setDialogOpen(true);
-    onExternalActionHandled?.();
-  }, [createDate, onExternalActionHandled]);
-
-  useEffect(() => {
-    if (!editItem) return;
-    openEdit(editItem);
-    onExternalActionHandled?.();
-  }, [editItem, onExternalActionHandled]);
-
-  const openNew = (date = trip.start_date) => {
+  const openNew = useCallback((date = trip.start_date) => {
     setEditingItem(null);
     setDraft(emptyDraft(date));
     setErrorMessage('');
     setDialogOpen(true);
-  };
+  }, [trip.start_date]);
 
-  const openEdit = (item: TripItem) => {
+  const openEdit = useCallback((item: TripItem) => {
     setEditingItem(item);
     setDraft({
       name: item.name,
@@ -110,9 +96,24 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
     });
     setErrorMessage('');
     setDialogOpen(true);
-  };
+  }, [dayDate, trip.start_date]);
 
-  const save = async (event: React.FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    if (!createDate) return;
+    setEditingItem(null);
+    setDraft(emptyDraft(createDate));
+    setErrorMessage('');
+    setDialogOpen(true);
+    onExternalActionHandled?.();
+  }, [createDate, onExternalActionHandled, openNew]);
+
+  useEffect(() => {
+    if (!editItem) return;
+    openEdit(editItem);
+    onExternalActionHandled?.();
+  }, [editItem, onExternalActionHandled, openEdit]);
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft.name.trim()) return setErrorMessage('Activity name is required.');
     if (draft.date < trip.start_date || draft.date > trip.end_date) return setErrorMessage('Activity date must be within the trip dates.');
@@ -229,9 +230,10 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
               </div>
               <div className="space-y-2">
                 <Label htmlFor="activity-category">Category</Label>
-                <select id="activity-category" value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground">
-                  {activityCategories.map((category) => <option key={category} value={category} className="capitalize">{category}</option>)}
-                </select>
+                <Select value={draft.category} onValueChange={(category) => setDraft({ ...draft, category })}>
+                  <SelectTrigger id="activity-category"><SelectValue /></SelectTrigger>
+                  <SelectContent>{activityCategories.map((category) => <SelectItem key={category} value={category} className="capitalize">{category}</SelectItem>)}</SelectContent>
+                </Select>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="activity-date">Date</Label>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ExternalLink, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
@@ -28,7 +28,6 @@ import { useFinance } from '@/context/FinanceContext';
 import { formatCurrency, summarizeBookingPayments, validateBookingAmounts } from './travelUtils';
 import { loadAvailableExpenses } from './travelService';
 import { bookingCategories, type AvailableExpense, type LinkedExpense, type Trip, type TripBooking, type TripBookingItem, type TripItem } from './types';
-import type { ActivityDraft } from './TravelItinerary';
 
 export interface BookingDraft {
   name: string;
@@ -111,7 +110,7 @@ const TravelBookings = ({ trip, bookings, bookingItems, items, expenses, ownedBo
     setFormOpen(true);
   };
 
-  const submitBooking = async (event: React.FormEvent<HTMLFormElement>) => {
+  const submitBooking = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!bookingDraft.name.trim()) return setFormError('Booking name is required.');
     const validation = validateBookingAmounts(Number(bookingDraft.total_price), bookingDraft.expected_deposit_amount);
@@ -230,7 +229,7 @@ interface BookingFormDialogProps {
   setSelectedItemIds: (ids: string[]) => void;
   errorMessage: string;
   editing: TripBooking | null;
-  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }
 
 const BookingFormDialog = ({ open, onOpenChange, trip, items, draft, setDraft, selectedItemIds, setSelectedItemIds, errorMessage, editing, onSubmit }: BookingFormDialogProps) => (
@@ -389,14 +388,15 @@ const LinkExpenseDialog = ({ open, onOpenChange, userId, bookings, items, expens
 interface BookingPaymentDialogProps {
   booking: TripBooking;
   trip: Trip;
+  paidAmount: number;
   ownedBookIds: string[];
   onClose: () => void;
   onLinkExpense: (draft: ExpenseLinkDraft) => Promise<void>;
 }
 
-const BookingPaymentDialog = ({ booking, trip, ownedBookIds, onClose, onLinkExpense }: BookingPaymentDialogProps) => {
+const BookingPaymentDialog = ({ booking, trip, paidAmount, ownedBookIds, onClose, onLinkExpense }: BookingPaymentDialogProps) => {
   const { currentBook, accounts, categories, members, user, addTransaction } = useFinance();
-  const [amount, setAmount] = useState(String(summarizeBookingPayments(Number(booking.total_price), []).remaining));
+  const [amount, setAmount] = useState(String(summarizeBookingPayments(Number(booking.total_price), [paidAmount]).remaining));
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [description, setDescription] = useState(`${trip.name} · ${booking.name}`);
   const [categoryId, setCategoryId] = useState(categories.find((category) => category.name.toLowerCase() === 'travel' && (category.type === 'expense' || category.type === 'both'))?.id ?? '');
@@ -421,7 +421,7 @@ const BookingPaymentDialog = ({ booking, trip, ownedBookIds, onClose, onLinkExpe
     if (!user || !accountId || !memberId || !categoryId || !Number.isFinite(numericAmount) || numericAmount <= 0 || !date) {
       return setErrorMessage('Choose an amount, date, expense category, account, and member.');
     }
-    if (!allowOverpayment && numericAmount > Number(booking.total_price)) {
+    if (!allowOverpayment && numericAmount + paidAmount > Number(booking.total_price)) {
       setConfirmOverpayment(true);
       return;
     }
