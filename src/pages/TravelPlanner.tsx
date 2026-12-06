@@ -101,13 +101,13 @@ const TravelPlanner = () => {
 
   return (
     <Layout>
-      <div className="pb-20">
+      <div className="pt-6 pb-20">
         {tripId && user ? (
           <TripWorkspace key={tripId} tripId={tripId} userId={user.id} onBack={() => navigate('/travel')} onTripUpdated={() => void loadTrips()} />
         ) : (
-          <div className="space-y-5 px-4 pt-5 sm:px-6">
+          <div className="space-y-5">
             <header className="flex flex-wrap items-end justify-between gap-3">
-              <div><p className="text-sm text-muted-foreground">Pocket Scribe · Travel</p><h1 className="mt-1 text-2xl font-semibold">Your trips</h1></div>
+              <h1 className="text-2xl font-bold">Your trips</h1>
               <Button onClick={() => { setEditingTrip(null); setDialogOpen(true); }}><Plus className="mr-2 h-4 w-4" /> Plan a trip</Button>
             </header>
 

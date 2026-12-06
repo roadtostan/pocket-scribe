@@ -263,18 +263,18 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
   }, []);
 
   if (loading) {
-    return <div className="space-y-4 p-4" aria-label="Loading trip"><div className="skeleton-shimmer h-8 w-40" /><div className="skeleton-shimmer h-24 w-full" /><div className="skeleton-shimmer h-72 w-full" /></div>;
+    return <div className="space-y-4" aria-label="Loading trip"><div className="skeleton-shimmer h-8 w-40" /><div className="skeleton-shimmer h-24 w-full" /><div className="skeleton-shimmer h-72 w-full" /></div>;
   }
 
   if (errorMessage || !workspace) {
-    return <div className="space-y-4 p-4"><Button variant="ghost" onClick={onBack}><ArrowLeft className="mr-2 h-4 w-4" /> Trips</Button><p role="alert" className="text-sm text-destructive">{errorMessage || 'Trip unavailable.'}</p></div>;
+    return <div className="space-y-4"><Button variant="ghost" onClick={onBack}><ArrowLeft className="mr-2 h-4 w-4" /> Trips</Button><p role="alert" className="text-sm text-destructive">{errorMessage || 'Trip unavailable.'}</p></div>;
   }
 
   const { trip, destinations, days, items, bookings, bookingItems, preparations, expenses, ownedBookIds } = workspace;
   const sortedItems = [...items].sort((a, b) => a.sort_order - b.sort_order);
 
   return (
-    <div className="space-y-5 px-4 pt-4 sm:px-6">
+    <div className="space-y-5">
       <header className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft className="mr-2 h-4 w-4" /> All trips</Button>
@@ -284,7 +284,7 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
           </div>
         </div>
         <div>
-          <h1 className="break-words text-2xl font-semibold">{trip.name}</h1>
+          <h1 className="break-words text-2xl font-bold">{trip.name}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{trip.destination} · {formatTripDates(trip.start_date, trip.end_date)}</p>
         </div>
       </header>
