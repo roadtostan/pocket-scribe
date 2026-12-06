@@ -40,6 +40,20 @@ npm run dev
 - Click on "New codespace" to launch a new Codespace environment.
 - Edit files directly within the Codespace and commit and push your changes once you're done.
 
+## Travel planner configuration
+
+The travel planner works without extra configuration. These optional environment variables let you change the map and routing providers:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_TRAVEL_MAP_TILE_URL` | `https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png` | Any Leaflet-compatible tile URL. |
+| `VITE_TRAVEL_OSRM_URL` | `https://router.project-osrm.org` | OSRM server used for route geometry. |
+| `VITE_TRAVEL_OSRM_PROFILE` | `driving` | OSRM profile, such as `driving` or `walking`, depending on the server. |
+| `VITE_TRAVEL_ROUTE_MODE` | `osrm` | Set to `straight` to disable routing and always draw straight lines. |
+| `VITE_TRAVEL_GEOCODE_URL` | Photon (`https://photon.komoot.io`) | Optional Nominatim-compatible endpoint. When unset, the built-in Photon geocoder is used because it allows browser (CORS) requests without an API key. |
+
+If OSRM is unavailable, the map falls back to dashed straight lines. The public OSRM demo server has usage limits, so use your own server for heavy usage.
+
 ## What technologies are used for this project?
 
 This project is built with:

@@ -20,8 +20,9 @@ import { useFinance } from '@/context/FinanceContext';
 import { supabase } from '@/integrations/supabase/client';
 import TripFormDialog from '@/features/travel/TripFormDialog';
 import TripWorkspace from '@/features/travel/TripWorkspace';
+import { loadDestinationsForTrips, saveTripWithDestinations } from '@/features/travel/travelService';
 import { formatCurrency, formatTripDates, getTripStatus } from '@/features/travel/travelUtils';
-import type { Trip } from '@/features/travel/types';
+import type { Trip, TripDestination, TripSaveValues } from '@/features/travel/types';
 
 type TripFilter = 'all' | 'upcoming' | 'ongoing' | 'completed' | 'archived';
 
@@ -30,6 +31,7 @@ const TravelPlanner = () => {
   const navigate = useNavigate();
   const { user } = useFinance();
   const [trips, setTrips] = useState<Trip[]>([]);
+  const [destinationsByTrip, setDestinationsByTrip] = useState<Map<string, TripDestination[]>>(new Map());
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<TripFilter>('all');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -43,8 +45,15 @@ const TravelPlanner = () => {
     if (error) {
       toast.error('Could not load your trips.');
       setTrips([]);
+      setDestinationsByTrip(new Map());
     } else {
-      setTrips((data ?? []) as Trip[]);
+      const nextTrips = (data ?? []) as Trip[];
+      setTrips(nextTrips);
+      try {
+        setDestinationsByTrip(await loadDestinationsForTrips(nextTrips.map((trip) => trip.id)));
+      } catch {
+        setDestinationsByTrip(new Map());
+      }
     }
     setLoading(false);
   }, [user]);
@@ -59,20 +68,16 @@ const TravelPlanner = () => {
     return getTripStatus(trip) === filter;
   }), [filter, trips]);
 
-  const saveTrip = async (values: { name: string; destination: string; start_date: string; end_date: string; description: string; budget: number | null }) => {
+  const saveTrip = async (values: TripSaveValues) => {
     if (!user) throw new Error('Sign in to save a trip.');
-    if (editingTrip) {
-      const { error } = await supabase.from('trips').update(values).eq('id', editingTrip.id);
-      if (error) throw error;
-      toast.success('Trip updated.');
-      await loadTrips();
-      return;
-    }
-    const { data, error } = await supabase.from('trips').insert({ ...values, user_id: user.id }).select('id').single();
-    if (error) throw error;
-    toast.success('Trip created.');
+    const savedTrip = await saveTripWithDestinations({
+      tripId: editingTrip?.id,
+      userId: user.id,
+      values,
+    });
+    toast.success(editingTrip ? 'Trip updated.' : 'Trip created.');
     await loadTrips();
-    if (data) navigate(`/travel/${data.id}`);
+    if (!editingTrip) navigate(`/travel/${savedTrip.id}`);
   };
 
   const archiveTrip = async (trip: Trip) => {
@@ -156,7 +161,13 @@ const TravelPlanner = () => {
         )}
       </div>
 
-      <TripFormDialog open={dialogOpen} trip={editingTrip} onOpenChange={(open) => {setDialogOpen(open); if (!open) setEditingTrip(null);}} onSave={saveTrip} />
+      <TripFormDialog
+        open={dialogOpen}
+        trip={editingTrip}
+        destinations={editingTrip ? destinationsByTrip.get(editingTrip.id) ?? [] : []}
+        onOpenChange={(open) => {setDialogOpen(open); if (!open) setEditingTrip(null);}}
+        onSave={saveTrip}
+      />
       <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle>Delete this trip?</AlertDialogTitle><AlertDialogDescription>This removes its itinerary, bookings, and checklist. Linked financial transactions remain in your finance history.</AlertDialogDescription></AlertDialogHeader>

@@ -26,9 +26,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from 'sonner';
 import AddMemberDialog from './AddMemberDialog';
 import CategoryManager from './CategoryManager';
+import TravelLinkSuggestion, { type TripLinkSelection } from '@/features/travel/TravelLinkSuggestion';
+import { linkTransactionToTrip } from '@/features/travel/travelService';
 
 const TransactionForm = () => {
-  const { categories, members, accounts, addTransaction, addTransferTransaction } = useFinance();
+  const { categories, members, accounts, addTransaction, addTransferTransaction, user } = useFinance();
   const [transactionType, setTransactionType] = useState<'income' | 'expense' | 'transfer'>('expense');
   const [date, setDate] = useState<Date>(new Date());
   const [amount, setAmount] = useState<string>('');
@@ -40,9 +42,12 @@ const TransactionForm = () => {
   const [description, setDescription] = useState<string>('');
   const [calculatorExpression, setCalculatorExpression] = useState<string>('');
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
+  const [tripLink, setTripLink] = useState<TripLinkSelection | null>(null);
+  const dateKey = format(date, 'yyyy-MM-dd');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    let tripLinkFailed = false;
     
     if (transactionType === 'transfer') {
       if (!amount || !accountId || !toAccountId || !memberId || accountId === toAccountId) {
@@ -85,11 +90,27 @@ const TransactionForm = () => {
         categoryId,
         accountId,
         memberId,
-        date: format(date, 'yyyy-MM-dd'),
+        date: dateKey,
         description
       };
 
-      addTransaction(newTransaction);
+      const transactionId = await addTransaction(newTransaction);
+      if (!transactionId) {
+        toast.error('Could not save this transaction. Please try again.');
+        return;
+      }
+
+      if (tripLink) {
+        try {
+          await linkTransactionToTrip({
+            tripId: tripLink.tripId,
+            transactionId,
+            tripItemId: tripLink.itemId,
+          });
+        } catch {
+          tripLinkFailed = true;
+        }
+      }
     }
     
     // Reset form
@@ -100,7 +121,12 @@ const TransactionForm = () => {
     setCalculatorExpression('');
     setCategoryId('');
     setToAccountId('');
-    
+    setTripLink(null);
+
+    if (tripLinkFailed) {
+      toast.warning('Expense saved, but it could not be linked to the trip. You can link it later from the trip.');
+      return;
+    }
     toast.success(`${transactionType === 'income' ? 'Income' : transactionType === 'expense' ? 'Expense' : 'Transfer'} added successfully`);
   };
 
@@ -386,6 +412,14 @@ const TransactionForm = () => {
               </PopoverContent>
             </Popover>
           </div>
+
+          <TravelLinkSuggestion
+            userId={user?.id}
+            date={dateKey}
+            enabled={transactionType === 'expense'}
+            selection={tripLink}
+            onSelectionChange={setTripLink}
+          />
 
           <div className="space-y-2">
             <Label htmlFor="description">Description</Label>

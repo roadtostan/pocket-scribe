@@ -560,11 +560,54 @@ export type Database = {
           },
         ]
       }
+      trip_destinations: {
+        Row: {
+          created_at: string
+          end_date: string
+          id: string
+          name: string
+          sort_order: number
+          start_date: string
+          trip_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          end_date: string
+          id?: string
+          name: string
+          sort_order?: number
+          start_date: string
+          trip_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          end_date?: string
+          id?: string
+          name?: string
+          sort_order?: number
+          start_date?: string
+          trip_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_destinations_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       trip_items: {
         Row: {
           address: string | null
           category: string
           created_at: string
+          end_date: string | null
           end_time: string | null
           id: string
           latitude: number | null
@@ -582,6 +625,7 @@ export type Database = {
           address?: string | null
           category?: string
           created_at?: string
+          end_date?: string | null
           end_time?: string | null
           id?: string
           latitude?: number | null
@@ -598,6 +642,7 @@ export type Database = {
           address?: string | null
           category?: string
           created_at?: string
+          end_date?: string | null
           end_time?: string | null
           id?: string
           latitude?: number | null

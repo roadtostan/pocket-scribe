@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
 import { CalendarDays, Clock3, GripVertical, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
+import type { DateRange } from 'react-day-picker';
 import { Button } from '@/components/ui/button';
+import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   AlertDialog,
@@ -17,14 +20,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { activityCategories, type Trip, type TripDay, type TripItem } from './types';
+import { activityCategories, type Trip, type TripDay, type TripDestination, type TripItem } from './types';
+import ActivityLocationPicker from './ActivityLocationPicker';
+import {
+  formatActivityDateRange,
+  formatActivityDuration,
+  formatActivitySchedule,
+  getDestinationLabel,
+  getDestinationsForDate,
+} from './travelUtils';
 
 export interface ActivityDraft {
   name: string;
   category: string;
   date: string;
+  end_date: string;
   location: string;
-  address: string;
   latitude: number | null;
   longitude: number | null;
   start_time: string;
@@ -35,27 +46,30 @@ export interface ActivityDraft {
 
 interface TravelItineraryProps {
   trip: Trip;
+  destinations: TripDestination[];
   days: TripDay[];
   items: TripItem[];
   onSaveItem: (draft: ActivityDraft, item?: TripItem) => Promise<void>;
   onDeleteItem: (itemId: string) => Promise<void>;
   onReorder: (dayId: string, itemIds: string[]) => Promise<void>;
+  onMoveItem: (itemId: string, sourceDayId: string, targetDayId: string, targetIndex: number) => Promise<void>;
   createDate?: string | null;
   editItem?: TripItem | null;
   onExternalActionHandled?: () => void;
 }
 
 const emptyDraft = (date: string): ActivityDraft => ({
-  name: '', category: 'sightseeing', date, location: '', address: '', latitude: null, longitude: null,
+  name: '', category: 'sightseeing', date, end_date: date, location: '', latitude: null, longitude: null,
   start_time: '', end_time: '', sort_order: 0, notes: '',
 });
 
-const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorder, createDate, editItem, onExternalActionHandled }: TravelItineraryProps) => {
+const TravelItinerary = ({ trip, destinations, days, items, onSaveItem, onDeleteItem, onReorder, onMoveItem, createDate, editItem, onExternalActionHandled }: TravelItineraryProps) => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<TripItem | null>(null);
   const [draft, setDraft] = useState<ActivityDraft>(emptyDraft(trip.start_date));
   const [deleteTarget, setDeleteTarget] = useState<TripItem | null>(null);
   const [saving, setSaving] = useState(false);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   const dayDate = useMemo(() => new Map(days.map((day) => [day.id, day.date])), [days]);
@@ -67,7 +81,6 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
       if (group) group.items.push(item);
     }
     return [...grouped.values()]
-      .filter((group) => group.items.length)
       .sort((a, b) => a.day.date.localeCompare(b.day.date))
       .map((group) => ({ ...group, items: group.items.sort((a, b) => a.sort_order - b.sort_order) }));
   }, [days, items]);
@@ -76,17 +89,19 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
     setEditingItem(null);
     setDraft(emptyDraft(date));
     setErrorMessage('');
+    setDatePickerOpen(false);
     setDialogOpen(true);
   }, [trip.start_date]);
 
   const openEdit = useCallback((item: TripItem) => {
+    const startDate = dayDate.get(item.trip_day_id) ?? trip.start_date;
     setEditingItem(item);
     setDraft({
       name: item.name,
       category: item.category,
-      date: dayDate.get(item.trip_day_id) ?? trip.start_date,
-      location: item.location ?? '',
-      address: item.address ?? '',
+      date: startDate,
+      end_date: item.end_date ?? startDate,
+      location: item.location ?? item.address ?? '',
       latitude: item.latitude,
       longitude: item.longitude,
       start_time: item.start_time?.slice(0, 5) ?? '',
@@ -95,6 +110,7 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
       notes: item.notes ?? '',
     });
     setErrorMessage('');
+    setDatePickerOpen(false);
     setDialogOpen(true);
   }, [dayDate, trip.start_date]);
 
@@ -103,6 +119,7 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
     setEditingItem(null);
     setDraft(emptyDraft(createDate));
     setErrorMessage('');
+    setDatePickerOpen(false);
     setDialogOpen(true);
     onExternalActionHandled?.();
   }, [createDate, onExternalActionHandled, openNew]);
@@ -116,8 +133,11 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!draft.name.trim()) return setErrorMessage('Activity name is required.');
-    if (draft.date < trip.start_date || draft.date > trip.end_date) return setErrorMessage('Activity date must be within the trip dates.');
-    if (draft.start_time && draft.end_time && draft.end_time < draft.start_time) return setErrorMessage('End time must not be earlier than start time.');
+    const endDate = draft.end_date || draft.date;
+    if (draft.date < trip.start_date || draft.date > trip.end_date) return setErrorMessage('Activity start date must be within the trip dates.');
+    if (endDate < draft.date) return setErrorMessage('End date must be on or after the start date.');
+    if (endDate > trip.end_date) return setErrorMessage('Activity end date must be within the trip dates.');
+    if (timeRangeInvalid) return setErrorMessage(timeRangeError);
     const hasLat = String(draft.latitude ?? '').trim() !== '';
     const hasLng = String(draft.longitude ?? '').trim() !== '';
     if (hasLat !== hasLng) return setErrorMessage('Enter both coordinates, or leave both blank.');
@@ -127,9 +147,9 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
     try {
       await onSaveItem({
         ...draft,
+        end_date: endDate,
         name: draft.name.trim(),
         location: draft.location.trim(),
-        address: draft.address.trim(),
         notes: draft.notes.trim(),
         latitude: hasLat ? Number(draft.latitude) : null,
         longitude: hasLng ? Number(draft.longitude) : null,
@@ -142,15 +162,42 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
     }
   };
 
+  const handleRangeSelect = (range?: DateRange) => {
+    if (!range?.from) return;
+    const nextStart = format(range.from, 'yyyy-MM-dd');
+    const nextEnd = range.to ? format(range.to, 'yyyy-MM-dd') : nextStart;
+    setDraft((current) => ({ ...current, date: nextStart, end_date: nextEnd }));
+    if (range.to) setDatePickerOpen(false);
+  };
+
+  const draftRange: DateRange = {
+    from: parseISO(draft.date || trip.start_date),
+    ...(draft.end_date && draft.end_date !== draft.date ? { to: parseISO(draft.end_date) } : {}),
+  };
+  const draftSchedule = formatActivitySchedule(draft.date, draft.start_time, draft.end_date, draft.end_time);
+  const draftDuration = formatActivityDuration(draft.date, draft.start_time, draft.end_date, draft.end_time);
+  const isSameDay = (draft.end_date || draft.date) === draft.date;
+  const timeRangeInvalid = Boolean(isSameDay && draft.start_time && draft.end_time && draft.end_time <= draft.start_time);
+  const timeRangeError = 'End time must be later than start time. To finish the next day, choose a later end date.';
+
   const reorder = async (result: DropResult) => {
-    if (!result.destination || result.destination.droppableId !== result.source.droppableId) return;
-    const group = groups.find((candidate) => candidate.day.id === result.source.droppableId);
-    if (!group || result.destination.index === result.source.index) return;
-    const next = [...group.items];
-    const [moved] = next.splice(result.source.index, 1);
-    if (!moved) return;
-    next.splice(result.destination.index, 0, moved);
-    await onReorder(group.day.id, next.map((item) => item.id));
+    const { source, destination, draggableId } = result;
+    if (!destination) return;
+    if (source.droppableId === destination.droppableId) {
+      if (destination.index === source.index) return;
+      const group = groups.find((candidate) => candidate.day.id === source.droppableId);
+      if (!group) return;
+      const next = [...group.items];
+      const [moved] = next.splice(source.index, 1);
+      if (!moved) return;
+      next.splice(destination.index, 0, moved);
+      await onReorder(group.day.id, next.map((item) => item.id));
+      return;
+    }
+
+    const targetGroup = groups.find((candidate) => candidate.day.id === destination.droppableId);
+    if (!targetGroup) return;
+    await onMoveItem(draggableId, source.droppableId, destination.droppableId, destination.index);
   };
 
   return (
@@ -169,12 +216,22 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
             {groups.map(({ day, items: dayItems }) => (
               <section key={day.id} className="p-3 sm:p-4">
                 <div className="mb-3 flex items-center justify-between gap-3">
-                  <h3 className="text-sm font-semibold">{format(parseISO(day.date), 'EEEE, d MMMM yyyy')}</h3>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold">{format(parseISO(day.date), 'EEEE, d MMMM yyyy')}</h3>
+                    {getDestinationLabel(destinations, day.date) && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">{getDestinationLabel(destinations, day.date)}</p>
+                    )}
+                  </div>
                   <Button variant="ghost" size="sm" onClick={() => openNew(day.date)}><Plus className="mr-1 h-4 w-4" /> Add</Button>
                 </div>
                 <Droppable droppableId={day.id}>
                   {(provided) => (
                     <div ref={provided.innerRef} {...provided.droppableProps} className="space-y-2">
+                      {!dayItems.length && (
+                        <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+                          No activities on this day. Drop one here or add a new activity.
+                        </p>
+                      )}
                       {dayItems.map((item, index) => (
                         <Draggable key={item.id} draggableId={item.id} index={index}>
                           {(dragProvided) => (
@@ -185,9 +242,14 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
                                   <span className="font-medium">{item.name}</span>
                                   <span className="text-xs capitalize text-muted-foreground">{item.category}</span>
                                 </div>
-                                {(item.start_time || item.location || item.address) && (
+                                {(item.start_time || item.end_time || item.end_date || item.location || item.address) && (
                                   <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                                    {item.start_time && <span className="inline-flex items-center gap-1"><Clock3 className="h-3 w-3" />{item.start_time.slice(0, 5)}{item.end_time ? `–${item.end_time.slice(0, 5)}` : ''}</span>}
+                                    {(item.start_time || item.end_time || item.end_date) && (
+                                      <span className="inline-flex items-center gap-1">
+                                        <Clock3 className="h-3 w-3" />
+                                        {formatActivitySchedule(dayDate.get(item.trip_day_id) ?? trip.start_date, item.start_time, item.end_date, item.end_time)}
+                                      </span>
+                                    )}
                                     {(item.location || item.address) && <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" />{item.location || item.address}</span>}
                                   </div>
                                 )}
@@ -236,32 +298,80 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="activity-date">Date</Label>
-                <Input id="activity-date" type="date" min={trip.start_date} max={trip.end_date} value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} required />
+                <Label>Date range</Label>
+                <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
+                  <PopoverTrigger asChild>
+                    <Button type="button" variant="outline" className="w-full justify-start text-left font-normal">
+                      <CalendarDays className="mr-2 h-4 w-4" />
+                      {formatActivityDateRange(draft.date, draft.end_date)}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
+                    <Calendar
+                      mode="range"
+                      selected={draftRange}
+                      onSelect={handleRangeSelect}
+                      defaultMonth={draftRange.from}
+                      disabled={{ before: parseISO(trip.start_date), after: parseISO(trip.end_date) }}
+                    />
+                  </PopoverContent>
+                </Popover>
+                <p className="text-xs text-muted-foreground">Pick one day or a range for activities that span several days.</p>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="activity-start">Start time</Label>
-                <Input id="activity-start" type="time" value={draft.start_time} onChange={(event) => setDraft({ ...draft, start_time: event.target.value })} />
+              <div className="col-span-2 space-y-2">
+                <Label>Time range (optional)</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="activity-start" className="text-xs font-normal text-muted-foreground">Start time</Label>
+                    <Input
+                      id="activity-start"
+                      type="time"
+                      value={draft.start_time}
+                      max={isSameDay && draft.end_time ? draft.end_time : undefined}
+                      onChange={(event) => setDraft({ ...draft, start_time: event.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="activity-end" className="text-xs font-normal text-muted-foreground">End time</Label>
+                    <Input
+                      id="activity-end"
+                      type="time"
+                      value={draft.end_time}
+                      min={isSameDay && draft.start_time ? draft.start_time : undefined}
+                      aria-invalid={timeRangeInvalid}
+                      className={timeRangeInvalid ? 'border-destructive focus-visible:ring-destructive' : undefined}
+                      onChange={(event) => setDraft({ ...draft, end_time: event.target.value })}
+                    />
+                  </div>
+                </div>
+                {timeRangeInvalid ? (
+                  <p role="alert" className="text-xs text-destructive">{timeRangeError}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {draftSchedule
+                      ? `${draftSchedule}${draftDuration ? ` · ${draftDuration}` : ''}`
+                      : 'Leave blank for any time. Same-day end time must be later than start time.'}
+                  </p>
+                )}
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="activity-end">End time</Label>
-                <Input id="activity-end" type="time" value={draft.end_time} onChange={(event) => setDraft({ ...draft, end_time: event.target.value })} />
+              <div className="col-span-2 space-y-2">
+                <Label htmlFor="activity-location">Location</Label>
+                <Input id="activity-location" value={draft.location} placeholder="Place or address" onChange={(event) => setDraft({ ...draft, location: event.target.value })} />
+                <p className="text-xs text-muted-foreground">
+                  {getDestinationsForDate(destinations, draft.date).length
+                    ? `Destination for this date: ${getDestinationsForDate(destinations, draft.date).map((destination) => destination.name).join(' → ')}`
+                    : 'No destination covers this date.'}
+                </p>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="activity-location">Place</Label>
-                <Input id="activity-location" value={draft.location} onChange={(event) => setDraft({ ...draft, location: event.target.value })} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="activity-address">Address</Label>
-                <Input id="activity-address" value={draft.address} onChange={(event) => setDraft({ ...draft, address: event.target.value })} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="activity-latitude">Latitude (optional)</Label>
-                <Input id="activity-latitude" type="number" min="-90" max="90" step="any" value={draft.latitude ?? ''} onChange={(event) => setDraft({ ...draft, latitude: event.target.value === '' ? null : Number(event.target.value) })} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="activity-longitude">Longitude (optional)</Label>
-                <Input id="activity-longitude" type="number" min="-180" max="180" step="any" value={draft.longitude ?? ''} onChange={(event) => setDraft({ ...draft, longitude: event.target.value === '' ? null : Number(event.target.value) })} />
+              <div className="col-span-2">
+                <ActivityLocationPicker
+                  latitude={draft.latitude}
+                  longitude={draft.longitude}
+                  destination={getDestinationsForDate(destinations, draft.date).map((destination) => destination.name).join(' ')}
+                  onChange={(latitude, longitude) => setDraft((current) => ({ ...current, latitude, longitude }))}
+                  onSelectPlace={(location) => setDraft((current) => ({ ...current, location }))}
+                  onClear={() => setDraft((current) => ({ ...current, latitude: null, longitude: null }))}
+                />
               </div>
               <div className="col-span-2 space-y-2">
                 <Label htmlFor="activity-notes">Notes</Label>
@@ -269,7 +379,7 @@ const TravelItinerary = ({ trip, days, items, onSaveItem, onDeleteItem, onReorde
               </div>
             </div>
             {errorMessage && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save activity'}</Button></DialogFooter>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button><Button type="submit" disabled={saving || timeRangeInvalid}>{saving ? 'Saving…' : 'Save activity'}</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

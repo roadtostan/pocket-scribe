@@ -19,6 +19,33 @@ export interface TripDay {
   notes: string | null;
 }
 
+export interface TripDestination {
+  id: string;
+  trip_id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TripDestinationDraft {
+  id?: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+}
+
+export interface TripSaveValues {
+  name: string;
+  start_date: string;
+  end_date: string;
+  description: string;
+  budget: number | null;
+  destinations: TripDestinationDraft[];
+}
+
 export interface TripItem {
   id: string;
   trip_day_id: string;
@@ -30,6 +57,7 @@ export interface TripItem {
   longitude: number | null;
   start_time: string | null;
   end_time: string | null;
+  end_date: string | null;
   sort_order: number;
   notes: string | null;
 }
@@ -91,8 +119,24 @@ export interface AvailableExpense {
   category_name: string;
 }
 
+export interface SuggestedTrip {
+  id: string;
+  name: string;
+  destination: string;
+  start_date: string;
+  end_date: string;
+}
+
+export interface SuggestedTripItem {
+  id: string;
+  name: string;
+  category: string;
+  start_time: string | null;
+}
+
 export interface TripWorkspaceData {
   trip: Trip;
+  destinations: TripDestination[];
   days: TripDay[];
   items: TripItem[];
   bookings: TripBooking[];

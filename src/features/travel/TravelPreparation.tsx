@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Check, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, ListChecks, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -57,8 +57,11 @@ const TravelPreparation = ({ tasks, onSave, onToggle, onDelete }: TravelPreparat
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <div><h2 className="text-lg font-semibold">Preparation & bookings</h2><p className="text-sm text-muted-foreground">Keep the essentials together before departure.</p></div>
-        <Button onClick={() => openForm()}><Plus className="mr-2 h-4 w-4" /> Add item</Button>
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold"><ListChecks className="h-5 w-5 text-muted-foreground" /> Preparation checklist</h2>
+          <p className="text-sm text-muted-foreground">Keep the essentials together before departure.</p>
+        </div>
+        <Button onClick={() => openForm()}><Plus className="mr-2 h-4 w-4" /> Add prep item</Button>
       </div>
       {tasks.length ? (
         <div className="divide-y rounded-md border">

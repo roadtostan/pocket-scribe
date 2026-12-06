@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { supabase } from '@/integrations/supabase/client';
-import { loadTripWorkspace, getOrCreateTripDay } from './travelService';
+import { loadTripWorkspace, getOrCreateTripDay, saveTripWithDestinations, unlinkTripExpense } from './travelService';
 import TripFormDialog from './TripFormDialog';
 import TravelBookings, { type BookingDraft, type ExpenseLinkDraft } from './TravelBookings';
 import TravelCalendar from './TravelCalendar';
@@ -13,7 +13,7 @@ import TravelMap from './TravelMap';
 import TravelOverview from './TravelOverview';
 import TravelPreparation from './TravelPreparation';
 import { formatTripDates } from './travelUtils';
-import type { Trip, TripItem, TripPreparation, TripWorkspaceData } from './types';
+import type { Trip, TripItem, TripPreparation, TripSaveValues, TripWorkspaceData } from './types';
 
 interface TripWorkspaceProps {
   tripId: string;
@@ -49,9 +49,8 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
     void reload();
   }, [reload]);
 
-  const saveTrip = async (values: { name: string; destination: string; start_date: string; end_date: string; description: string; budget: number | null }) => {
-    const { error } = await supabase.from('trips').update(values).eq('id', tripId);
-    if (error) throw error;
+  const saveTrip = async (values: TripSaveValues) => {
+    await saveTripWithDestinations({ tripId, userId, values });
     toast.success('Trip updated.');
     await reload();
     onTripUpdated();
@@ -75,11 +74,12 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
       name: draft.name,
       category: draft.category,
       location: draft.location || null,
-      address: draft.address || null,
+      address: null,
       latitude: draft.latitude,
       longitude: draft.longitude,
       start_time: draft.start_time || null,
       end_time: draft.end_time || null,
+      end_date: draft.end_date && draft.end_date > draft.date ? draft.end_date : null,
       sort_order: item?.sort_order ?? workspace.items.length,
       notes: draft.notes || null,
     };
@@ -93,7 +93,10 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
 
   const deleteActivity = async (itemId: string) => {
     const { error } = await supabase.from('trip_items').delete().eq('id', itemId);
-    if (error) return toast.error('Could not delete the activity.');
+    if (error) {
+      toast.error('Could not delete the activity.');
+      return;
+    }
     toast.success('Activity deleted.');
     await reload();
   };
@@ -106,6 +109,54 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
       await reload();
     } catch {
       toast.error('Could not reorder activities.');
+      await reload();
+    }
+  };
+
+  const moveActivity = async (itemId: string, sourceDayId: string, targetDayId: string, targetIndex: number) => {
+    if (!workspace) return;
+    try {
+      const sourceItems = workspace.items
+        .filter((item) => item.trip_day_id === sourceDayId)
+        .sort((a, b) => a.sort_order - b.sort_order);
+      const targetItems = workspace.items
+        .filter((item) => item.trip_day_id === targetDayId)
+        .sort((a, b) => a.sort_order - b.sort_order);
+      const moved = sourceItems.find((item) => item.id === itemId);
+      if (!moved) throw new Error('Activity not found.');
+      const targetDay = workspace.days.find((day) => day.id === targetDayId);
+      const targetDate = targetDay?.date ?? '';
+      const nextSource = sourceItems.filter((item) => item.id !== itemId);
+      const nextTarget = targetItems.filter((item) => item.id !== itemId);
+      nextTarget.splice(Math.max(0, Math.min(targetIndex, nextTarget.length)), 0, moved);
+      // Dropping a multi-day activity on or after its end date makes it single-day.
+      const keepsEndDate = Boolean(moved.end_date && targetDate && moved.end_date > targetDate);
+      const movedEndDate = keepsEndDate ? moved.end_date : null;
+      const movedEndTime = movedEndDate || !moved.start_time || !moved.end_time || moved.end_time > moved.start_time
+        ? moved.end_time
+        : null;
+
+      const results = await Promise.all([
+        ...nextSource.map((item, index) => supabase
+          .from('trip_items')
+          .update({ sort_order: index })
+          .eq('id', item.id)
+          .eq('trip_day_id', sourceDayId)),
+        ...nextTarget.map((item, index) => supabase
+          .from('trip_items')
+          .update({
+            sort_order: index,
+            trip_day_id: targetDayId,
+            ...(item.id === itemId ? { end_date: movedEndDate, end_time: movedEndTime } : {}),
+          })
+          .eq('id', item.id)),
+      ]);
+      const failed = results.find((result) => result.error);
+      if (failed?.error) throw failed.error;
+      toast.success('Activity moved.');
+      await reload();
+    } catch {
+      toast.error('Could not move the activity.');
       await reload();
     }
   };
@@ -146,7 +197,10 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
 
   const deleteBooking = async (bookingId: string) => {
     const { error } = await supabase.from('trip_bookings').delete().eq('id', bookingId);
-    if (error) return toast.error('Could not delete the booking.');
+    if (error) {
+      toast.error('Could not delete the booking.');
+      return;
+    }
     toast.success('Booking deleted.');
     await reload();
   };
@@ -154,6 +208,12 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
   const linkExpense = async (draft: ExpenseLinkDraft) => {
     const { error } = await supabase.from('trip_transactions').insert({ trip_id: tripId, ...draft });
     if (error) throw error;
+    await reload();
+  };
+
+  const unlinkExpense = async (linkId: string) => {
+    await unlinkTripExpense(linkId);
+    toast.success('Expense unlinked. The financial transaction is unchanged.');
     await reload();
   };
 
@@ -169,13 +229,19 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
 
   const togglePreparation = async (task: TripPreparation) => {
     const { error } = await supabase.from('trip_preparations').update({ is_complete: !task.is_complete }).eq('id', task.id);
-    if (error) return toast.error('Could not update this preparation item.');
+    if (error) {
+      toast.error('Could not update this preparation item.');
+      return;
+    }
     await reload();
   };
 
   const deletePreparation = async (taskId: string) => {
     const { error } = await supabase.from('trip_preparations').delete().eq('id', taskId);
-    if (error) return toast.error('Could not delete this preparation item.');
+    if (error) {
+      toast.error('Could not delete this preparation item.');
+      return;
+    }
     await reload();
   };
 
@@ -204,7 +270,7 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
     return <div className="space-y-4 p-4"><Button variant="ghost" onClick={onBack}><ArrowLeft className="mr-2 h-4 w-4" /> Trips</Button><p role="alert" className="text-sm text-destructive">{errorMessage || 'Trip unavailable.'}</p></div>;
   }
 
-  const { trip, days, items, bookings, bookingItems, preparations, expenses, ownedBookIds } = workspace;
+  const { trip, destinations, days, items, bookings, bookingItems, preparations, expenses, ownedBookIds } = workspace;
   const sortedItems = [...items].sort((a, b) => a.sort_order - b.sort_order);
 
   return (
@@ -230,21 +296,21 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
             <TabsTrigger value="calendar" className="gap-2 rounded-none border-b-2 border-transparent py-3 data-[state=active]:border-primary"><CalendarDays className="h-4 w-4" /> Calendar</TabsTrigger>
             <TabsTrigger value="itinerary" className="gap-2 rounded-none border-b-2 border-transparent py-3 data-[state=active]:border-primary"><ClipboardList className="h-4 w-4" /> Itinerary</TabsTrigger>
             <TabsTrigger value="map" className="gap-2 rounded-none border-b-2 border-transparent py-3 data-[state=active]:border-primary"><Map className="h-4 w-4" /> Maps</TabsTrigger>
-            <TabsTrigger value="bookings" className="gap-2 rounded-none border-b-2 border-transparent py-3 data-[state=active]:border-primary"><WalletCards className="h-4 w-4" /> Prep & bookings</TabsTrigger>
+            <TabsTrigger value="bookings" className="gap-2 rounded-none border-b-2 border-transparent py-3 data-[state=active]:border-primary"><WalletCards className="h-4 w-4" /> Bookings & prep</TabsTrigger>
           </TabsList>
         </div>
         <div className="py-5">
-          <TabsContent value="overview" className="mt-0"><TravelOverview trip={trip} days={days} items={sortedItems} bookings={bookings} expenses={expenses} onEditItem={openActivityEditor} /></TabsContent>
-          <TabsContent value="calendar" className="mt-0"><TravelCalendar trip={trip} days={days} items={sortedItems} onAddItem={openActivityCreator} onEditItem={openActivityEditor} /></TabsContent>
-          <TabsContent value="itinerary" className="mt-0"><TravelItinerary trip={trip} days={days} items={sortedItems} onSaveItem={saveActivity} onDeleteItem={deleteActivity} onReorder={reorderActivities} createDate={activityCreateDate} editItem={activityToEdit} onExternalActionHandled={handleExternalActivity} /></TabsContent>
+          <TabsContent value="overview" className="mt-0"><TravelOverview trip={trip} destinations={destinations} days={days} items={sortedItems} bookings={bookings} expenses={expenses} onEditItem={openActivityEditor} /></TabsContent>
+          <TabsContent value="calendar" className="mt-0"><TravelCalendar trip={trip} destinations={destinations} days={days} items={sortedItems} onAddItem={openActivityCreator} onEditItem={openActivityEditor} /></TabsContent>
+          <TabsContent value="itinerary" className="mt-0"><TravelItinerary trip={trip} destinations={destinations} days={days} items={sortedItems} onSaveItem={saveActivity} onDeleteItem={deleteActivity} onReorder={reorderActivities} onMoveItem={moveActivity} createDate={activityCreateDate} editItem={activityToEdit} onExternalActionHandled={handleExternalActivity} /></TabsContent>
           <TabsContent value="map" className="mt-0"><TravelMap trip={trip} days={days} items={sortedItems} onEditItem={openActivityEditor} /></TabsContent>
           <TabsContent value="bookings" className="mt-0 space-y-8">
-            <TravelBookings trip={trip} bookings={bookings} bookingItems={bookingItems} items={sortedItems} expenses={expenses} ownedBookIds={ownedBookIds} userId={userId} onSaveBooking={saveBooking} onDeleteBooking={deleteBooking} onLinkExpense={linkExpense} />
-            <div className="border-t pt-6"><TravelPreparation tasks={preparations} onSave={savePreparation} onToggle={togglePreparation} onDelete={deletePreparation} /></div>
+            <TravelBookings trip={trip} bookings={bookings} bookingItems={bookingItems} items={sortedItems} expenses={expenses} ownedBookIds={ownedBookIds} userId={userId} onSaveBooking={saveBooking} onDeleteBooking={deleteBooking} onLinkExpense={linkExpense} onUnlinkExpense={unlinkExpense} />
+            <div className="border-t pt-8"><TravelPreparation tasks={preparations} onSave={savePreparation} onToggle={togglePreparation} onDelete={deletePreparation} /></div>
           </TabsContent>
         </div>
       </Tabs>
-      <TripFormDialog open={editTripOpen} trip={trip as Trip} onOpenChange={setEditTripOpen} onSave={saveTrip} />
+      <TripFormDialog open={editTripOpen} trip={trip as Trip} destinations={destinations} onOpenChange={setEditTripOpen} onSave={saveTrip} />
     </div>
   );
 };

@@ -3,28 +3,36 @@ import { addDays, addMonths, addWeeks, endOfMonth, format, isSameMonth, parseISO
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import type { Trip, TripDay, TripItem } from './types';
+import { cn } from '@/lib/utils';
+import { getActivityCategoryStyle, getDestinationLabel } from './travelUtils';
+import { activityCategories, type Trip, type TripDay, type TripDestination, type TripItem } from './types';
 
 type CalendarMode = 'month' | 'week' | 'day';
 
 interface TravelCalendarProps {
   trip: Trip;
+  destinations: TripDestination[];
   days: TripDay[];
   items: TripItem[];
   onAddItem: (date: string) => void;
   onEditItem: (item: TripItem) => void;
 }
 
-const TravelCalendar = ({ trip, days, items, onAddItem, onEditItem }: TravelCalendarProps) => {
+const TravelCalendar = ({ trip, destinations, days, items, onAddItem, onEditItem }: TravelCalendarProps) => {
   const [mode, setMode] = useState<CalendarMode>('month');
   const [focusDate, setFocusDate] = useState(() => parseISO(trip.start_date));
   const datesByDay = useMemo(() => new Map(days.map((day) => [day.id, day.date])), [days]);
   const itemsByDate = useMemo(() => {
     const grouped = new Map<string, TripItem[]>();
     for (const item of items) {
-      const date = datesByDay.get(item.trip_day_id);
-      if (!date) continue;
-      grouped.set(date, [...(grouped.get(date) ?? []), item]);
+      const start = datesByDay.get(item.trip_day_id);
+      if (!start) continue;
+      const end = item.end_date && item.end_date > start ? item.end_date : start;
+      let cursor = start;
+      while (cursor <= end) {
+        grouped.set(cursor, [...(grouped.get(cursor) ?? []), item]);
+        cursor = format(addDays(parseISO(cursor), 1), 'yyyy-MM-dd');
+      }
     }
     return grouped;
   }, [datesByDay, items]);
@@ -74,25 +82,55 @@ const TravelCalendar = ({ trip, days, items, onAddItem, onEditItem }: TravelCale
           const dayItems = [...(itemsByDate.get(key) ?? [])].sort((a, b) => (a.start_time ?? '').localeCompare(b.start_time ?? '') || a.sort_order - b.sort_order);
           const inTrip = key >= trip.start_date && key <= trip.end_date;
           const inMonth = isSameMonth(date, focusDate);
+          const destinationLabel = inTrip ? getDestinationLabel(destinations, key) : '';
           return (
             <div key={key} className={mode === 'day' ? 'rounded-md border' : `min-h-24 border-b border-r p-1.5 ${!inMonth ? 'bg-muted/30 text-muted-foreground' : ''} ${!inTrip ? 'opacity-70' : ''}`}>
               <div className="mb-1 flex items-center justify-between gap-1">
                 <span className={`text-xs ${inTrip ? 'font-semibold text-foreground' : ''}`}>{mode === 'day' ? format(date, 'd MMMM') : format(date, 'd')}</span>
                 {inTrip && <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Add activity on ${key}`} onClick={() => onAddItem(key)}>+</Button>}
               </div>
+              {destinationLabel && (
+                <p className={mode === 'day' ? 'mb-2 text-xs text-muted-foreground' : 'mb-1 truncate text-[10px] uppercase tracking-wide text-muted-foreground'} title={destinationLabel}>
+                  {destinationLabel}
+                </p>
+              )}
               <div className={mode === 'day' ? 'divide-y' : 'space-y-1'}>
-                {dayItems.map((item) => (
-                  <Button
-                    key={item.id}
-                    variant="ghost"
-                    onClick={() => onEditItem(item)}
-                    className="block h-auto w-full justify-start truncate rounded-sm bg-primary/10 px-1.5 py-1 text-left text-xs text-foreground hover:bg-primary/20"
-                  >
-                    {item.start_time ? `${item.start_time.slice(0, 5)} · ` : ''}{item.name}
-                  </Button>
-                ))}
+                {dayItems.map((item) => {
+                  const style = getActivityCategoryStyle(item.category);
+                  return (
+                    <Button
+                      key={item.id}
+                      variant="ghost"
+                      onClick={() => onEditItem(item)}
+                      title={item.category}
+                      className={cn(
+                        'block h-auto w-full justify-start truncate rounded-sm border-l-2 px-1.5 py-1 text-left text-xs text-foreground hover:opacity-80',
+                        style.surface,
+                        style.border,
+                      )}
+                    >
+                      {(() => {
+                        const startDate = datesByDay.get(item.trip_day_id);
+                        const isStart = startDate === key;
+                        const continues = Boolean(item.end_date && item.end_date > key);
+                        return `${!isStart ? '↳ ' : ''}${isStart && item.start_time ? `${item.start_time.slice(0, 5)} · ` : ''}${item.name}${continues ? ' →' : ''}`;
+                      })()}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {activityCategories.map((category) => {
+          const style = getActivityCategoryStyle(category);
+          return (
+            <span key={category} className="inline-flex items-center gap-1">
+              <span className={cn('h-2 w-2 rounded-full', style.dot)} aria-hidden="true" />
+              <span className="capitalize">{category}</span>
+            </span>
           );
         })}
       </div>

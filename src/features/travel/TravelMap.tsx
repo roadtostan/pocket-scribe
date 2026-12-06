@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import L, { type LatLngExpression } from 'leaflet';
+import L, { type LatLngTuple } from 'leaflet';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import { ExternalLink, Pencil } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { Trip, TripDay, TripItem } from './types';
+import { useOsrmRoutes } from './useOsrmRoutes';
 import './travel-map.css';
 import 'leaflet/dist/leaflet.css';
 
@@ -16,7 +17,7 @@ interface TravelMapProps {
   onEditItem: (item: TripItem) => void;
 }
 
-const MapBounds = ({ points, selectedPoint }: { points: LatLngExpression[]; selectedPoint?: LatLngExpression }) => {
+const MapBounds = ({ points, selectedPoint }: { points: LatLngTuple[]; selectedPoint?: LatLngTuple }) => {
   const map = useMap();
   useEffect(() => {
     if (selectedPoint) map.setView(selectedPoint, Math.max(map.getZoom(), 12), { animate: true });
@@ -34,10 +35,22 @@ const TravelMap = ({ trip, days, items, onEditItem }: TravelMapProps) => {
     .filter((item) => item.latitude !== null && item.longitude !== null)
     .filter((item) => !filterDate || dayDate.get(item.trip_day_id) === filterDate)
     .sort((a, b) => (dayDate.get(a.trip_day_id) ?? '').localeCompare(dayDate.get(b.trip_day_id) ?? '') || a.sort_order - b.sort_order), [dayDate, filterDate, items]);
-  const points = useMemo<LatLngExpression[]>(() => stops.flatMap((item) => item.latitude !== null && item.longitude !== null ? [[item.latitude, item.longitude] as LatLngExpression] : []), [stops]);
+  const points = useMemo<LatLngTuple[]>(() => stops.flatMap((item) => item.latitude !== null && item.longitude !== null ? [[item.latitude, item.longitude] as LatLngTuple] : []), [stops]);
+  const routeGroups = useMemo(() => {
+    const grouped = new Map<string, LatLngTuple[]>();
+    for (const stop of stops) {
+      if (stop.latitude === null || stop.longitude === null) continue;
+      const key = filterDate ? 'filtered' : dayDate.get(stop.trip_day_id) ?? 'unscheduled';
+      const group = grouped.get(key) ?? [];
+      group.push([stop.latitude, stop.longitude]);
+      grouped.set(key, group);
+    }
+    return [...grouped.entries()].map(([key, groupPoints]) => ({ key, points: groupPoints }));
+  }, [dayDate, filterDate, stops]);
+  const { routes, loading: routeLoading, hasFallback, routeMode } = useOsrmRoutes(routeGroups);
   const selectedStop = stops.find((item) => item.id === selectedId);
-  const selectedPoint: LatLngExpression | undefined = selectedStop?.latitude !== null && selectedStop?.longitude !== null && selectedStop
-    ? [selectedStop.latitude, selectedStop.longitude]
+  const selectedPoint: LatLngTuple | undefined = selectedStop?.latitude !== null && selectedStop?.longitude !== null && selectedStop
+    ? [selectedStop.latitude, selectedStop.longitude] as LatLngTuple
     : undefined;
   const tileUrl = import.meta.env.VITE_TRAVEL_MAP_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
   const directionsUrl = stops.length
@@ -49,7 +62,10 @@ const TravelMap = ({ trip, days, items, onEditItem }: TravelMapProps) => {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Map & route</h2>
-          <p className="text-sm text-muted-foreground">{stops.length} mapped stops in itinerary order</p>
+          <p className="text-sm text-muted-foreground">
+            {stops.length} mapped stops in itinerary order
+            {routeLoading && <span className="ml-2 text-xs">· calculating route…</span>}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Input aria-label="Filter map by date" type="date" min={trip.start_date} max={trip.end_date} value={filterDate} onChange={(event) => setFilterDate(event.target.value)} className="w-40" />
@@ -79,7 +95,24 @@ const TravelMap = ({ trip, days, items, onEditItem }: TravelMapProps) => {
           <MapContainer center={points[0] ?? [0, 0]} zoom={points.length ? 11 : 2} scrollWheelZoom className="h-full w-full">
             <TileLayer url={tileUrl} attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' />
             <MapBounds points={points} selectedPoint={selectedPoint} />
-            {points.length > 1 && <Polyline positions={points} pathOptions={{ color: 'hsl(var(--primary))', weight: 3, opacity: 0.75 }} />}
+            {routeGroups.map((group) => {
+              if (group.points.length < 2) return null;
+              const route = routes.get(group.key);
+              const positions = route?.positions ?? group.points;
+              const isOsrmRoute = route?.mode === 'osrm';
+              return (
+                <Polyline
+                  key={group.key}
+                  positions={positions}
+                  pathOptions={{
+                    color: 'hsl(var(--primary))',
+                    weight: 3,
+                    opacity: isOsrmRoute ? 0.8 : 0.55,
+                    dashArray: isOsrmRoute ? undefined : '6 8',
+                  }}
+                />
+              );
+            })}
             {stops.map((item, index) => {
               if (item.latitude === null || item.longitude === null) return null;
               const icon = L.divIcon({
@@ -103,7 +136,11 @@ const TravelMap = ({ trip, days, items, onEditItem }: TravelMapProps) => {
           </MapContainer>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">Map tiles use OpenStreetMap unless a tile URL is configured for this app. Lines connect stops in itinerary order.</p>
+      <p className="text-xs text-muted-foreground">
+        Map tiles use OpenStreetMap unless a tile URL is configured for this app. Routes are calculated per day with OSRM{' '}
+        {routeMode === 'osrm' ? 'when available' : '(disabled)'}; dashed lines are straight-line fallbacks.
+        {hasFallback && routeMode === 'osrm' && ' The routing service did not respond for some days.'}
+      </p>
     </div>
   );
 };
