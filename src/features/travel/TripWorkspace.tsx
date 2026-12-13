@@ -12,7 +12,7 @@ import TravelItinerary, { type ActivityDraft } from './TravelItinerary';
 import TravelMap from './TravelMap';
 import TravelOverview from './TravelOverview';
 import TravelPreparation from './TravelPreparation';
-import { formatTripDates } from './travelUtils';
+import { formatTripDates, sortTripItemsBySchedule } from './travelUtils';
 import type { Trip, TripItem, TripPreparation, TripSaveValues, TripWorkspaceData } from './types';
 
 interface TripWorkspaceProps {
@@ -271,7 +271,7 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
   }
 
   const { trip, destinations, days, items, bookings, bookingItems, preparations, expenses, ownedBookIds } = workspace;
-  const sortedItems = [...items].sort((a, b) => a.sort_order - b.sort_order);
+  const sortedItems = sortTripItemsBySchedule(items, days);
 
   return (
     <div className="space-y-5">
@@ -305,7 +305,7 @@ const TripWorkspace = ({ tripId, userId, onBack, onTripUpdated }: TripWorkspaceP
           <TabsContent value="itinerary" className="mt-0"><TravelItinerary trip={trip} destinations={destinations} days={days} items={sortedItems} onSaveItem={saveActivity} onDeleteItem={deleteActivity} onReorder={reorderActivities} onMoveItem={moveActivity} createDate={activityCreateDate} editItem={activityToEdit} onExternalActionHandled={handleExternalActivity} /></TabsContent>
           <TabsContent value="map" className="mt-0"><TravelMap trip={trip} days={days} items={sortedItems} onEditItem={openActivityEditor} /></TabsContent>
           <TabsContent value="bookings" className="mt-0 space-y-8">
-            <TravelBookings trip={trip} bookings={bookings} bookingItems={bookingItems} items={sortedItems} expenses={expenses} ownedBookIds={ownedBookIds} userId={userId} onSaveBooking={saveBooking} onDeleteBooking={deleteBooking} onLinkExpense={linkExpense} onUnlinkExpense={unlinkExpense} />
+            <TravelBookings trip={trip} bookings={bookings} bookingItems={bookingItems} items={sortedItems} days={days} expenses={expenses} ownedBookIds={ownedBookIds} userId={userId} onSaveBooking={saveBooking} onDeleteBooking={deleteBooking} onLinkExpense={linkExpense} onUnlinkExpense={unlinkExpense} />
             <div className="border-t pt-8"><TravelPreparation tasks={preparations} onSave={savePreparation} onToggle={togglePreparation} onDelete={deletePreparation} /></div>
           </TabsContent>
         </div>

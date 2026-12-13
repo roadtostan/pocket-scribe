@@ -1,15 +1,32 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ExternalLink, Pencil, Plus, Trash2, Unlink, WalletCards } from 'lucide-react';
-import { format } from 'date-fns';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  CircleDashed,
+  CircleDollarSign,
+  ExternalLink,
+  Pencil,
+  PiggyBank,
+  Plus,
+  Trash2,
+  Unlink,
+  WalletCards,
+  type LucideIcon,
+} from 'lucide-react';
+import { format, parseISO } from 'date-fns';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -24,9 +41,27 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useFinance } from '@/context/FinanceContext';
-import { formatCurrency, summarizeBookingPayments, validateBookingAmounts } from './travelUtils';
+import { useIsMobile } from '@/hooks/use-mobile';
+import {
+  compareTripItemsBySchedule,
+  formatCurrency,
+  getBookingPaymentStatus,
+  sortTripItemsBySchedule,
+  summarizeBookingPayments,
+  validateBookingAmounts,
+  type BookingPaymentStatus,
+} from './travelUtils';
 import { loadAvailableExpenses } from './travelService';
-import { bookingCategories, type AvailableExpense, type LinkedExpense, type Trip, type TripBooking, type TripBookingItem, type TripItem } from './types';
+import {
+  bookingCategories,
+  type AvailableExpense,
+  type LinkedExpense,
+  type Trip,
+  type TripBooking,
+  type TripBookingItem,
+  type TripDay,
+  type TripItem,
+} from './types';
 
 export interface BookingDraft {
   name: string;
@@ -53,6 +88,7 @@ interface TravelBookingsProps {
   bookings: TripBooking[];
   bookingItems: TripBookingItem[];
   items: TripItem[];
+  days: TripDay[];
   expenses: LinkedExpense[];
   ownedBookIds: string[];
   userId: string;
@@ -73,9 +109,307 @@ const stageLabels: Record<'deposit' | 'balance' | 'direct', string> = {
   direct: 'Direct',
 };
 
-const getStageLabel = (stage: LinkedExpense['payment_stage']) => stage ? stageLabels[stage] : '';
+const stageStyles: Record<'deposit' | 'balance' | 'direct', string> = {
+  deposit: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+  balance: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
+  direct: 'bg-muted text-muted-foreground',
+};
 
-const TravelBookings = ({ trip, bookings, bookingItems, items, expenses, ownedBookIds, userId, onSaveBooking, onDeleteBooking, onLinkExpense, onUnlinkExpense }: TravelBookingsProps) => {
+type BookingFilter = 'all' | BookingPaymentStatus;
+
+const bookingFilters: Array<{ value: BookingFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'unpaid', label: 'Unpaid' },
+  { value: 'partial', label: 'Partial' },
+  { value: 'deposit-paid', label: 'Deposit paid' },
+  { value: 'overpaid', label: 'Overpaid' },
+  { value: 'paid', label: 'Paid' },
+];
+
+const bookingStatusPriority: Record<BookingPaymentStatus, number> = {
+  unpaid: 0,
+  partial: 1,
+  'deposit-paid': 2,
+  overpaid: 3,
+  paid: 4,
+};
+
+const bookingStatusMeta: Record<BookingPaymentStatus, {
+  label: string;
+  icon: LucideIcon;
+  badge: string;
+  accent: string;
+  bar: string;
+  dot: string;
+}> = {
+  unpaid: {
+    label: 'Unpaid',
+    icon: CircleDashed,
+    badge: 'bg-muted text-muted-foreground',
+    accent: 'border-l-muted-foreground/30',
+    bar: 'bg-muted-foreground/40',
+    dot: 'bg-muted-foreground/40',
+  },
+  partial: {
+    label: 'Partially paid',
+    icon: PiggyBank,
+    badge: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+    accent: 'border-l-amber-500/70',
+    bar: 'bg-amber-500',
+    dot: 'bg-amber-500',
+  },
+  'deposit-paid': {
+    label: 'Deposit paid',
+    icon: CircleDollarSign,
+    badge: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',
+    accent: 'border-l-sky-500/70',
+    bar: 'bg-sky-500',
+    dot: 'bg-sky-500',
+  },
+  paid: {
+    label: 'Paid',
+    icon: CheckCircle2,
+    badge: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+    accent: 'border-l-emerald-500/70',
+    bar: 'bg-emerald-500',
+    dot: 'bg-emerald-500',
+  },
+  overpaid: {
+    label: 'Overpaid',
+    icon: AlertTriangle,
+    badge: 'bg-rose-500/10 text-rose-700 dark:text-rose-400',
+    accent: 'border-l-rose-500/70',
+    bar: 'bg-rose-500',
+    dot: 'bg-rose-500',
+  },
+};
+
+interface BookingCardProps {
+  booking: TripBooking;
+  summary: ReturnType<typeof summarizeBookingPayments>;
+  status: BookingPaymentStatus;
+  linkedExpenses: LinkedExpense[];
+  linkedItemNames: string[];
+  items: TripItem[];
+  isMobile: boolean;
+  canRecordPayment: boolean;
+  onEdit: (booking: TripBooking) => void;
+  onDelete: (booking: TripBooking) => void;
+  onRecordPayment: (booking: TripBooking) => void;
+  onOpenLinkDialog: (booking: TripBooking) => void;
+  onUnlink: (expense: LinkedExpense) => void;
+}
+
+const BookingCard = ({
+  booking,
+  summary,
+  status,
+  linkedExpenses,
+  linkedItemNames,
+  items,
+  isMobile,
+  canRecordPayment,
+  onEdit,
+  onDelete,
+  onRecordPayment,
+  onOpenLinkDialog,
+  onUnlink,
+}: BookingCardProps) => {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [paymentsOpen, setPaymentsOpen] = useState<boolean | null>(null);
+  const paymentsExpanded = paymentsOpen ?? !isMobile;
+
+  const meta = bookingStatusMeta[status];
+  const StatusIcon = meta.icon;
+  const total = Number(booking.total_price);
+  const paidRatio = total > 0 ? Math.min(summary.paid / total, 1) : 1;
+  const paidPercent = Math.round(paidRatio * 100);
+  const deposit = booking.expected_deposit_amount === null ? null : Number(booking.expected_deposit_amount);
+  const depositTarget = booking.payment_arrangement === 'split'
+    && deposit !== null
+    && deposit > 0
+    && deposit < total
+    ? deposit
+    : null;
+  const depositReached = depositTarget !== null && summary.paid >= depositTarget;
+  const depositShortfall = depositTarget !== null ? Math.max(0, depositTarget - summary.paid) : 0;
+  const depositRatio = depositTarget !== null && total > 0 ? depositTarget / total : null;
+  const bookingDateLabel = booking.booking_date ? format(parseISO(booking.booking_date), 'd MMM yyyy') : null;
+  const metadata = [booking.supplier, bookingDateLabel].filter(Boolean).join(' · ');
+  const settled = status === 'paid' || status === 'overpaid';
+  const primaryLabel = status === 'paid' ? 'Paid in full' : status === 'overpaid' ? 'Overpaid by' : 'Remaining';
+  const primaryAmount = status === 'paid' ? total : status === 'overpaid' ? summary.paid - total : summary.remaining;
+  const primaryClass = status === 'paid'
+    ? 'text-emerald-700 dark:text-emerald-400'
+    : status === 'overpaid'
+      ? 'text-rose-700 dark:text-rose-400'
+      : status === 'partial'
+        ? 'text-amber-700 dark:text-amber-400'
+        : status === 'deposit-paid'
+          ? 'text-sky-700 dark:text-sky-400'
+          : 'text-foreground';
+
+  const paymentItems = linkedExpenses.length ? (
+    <ul className="mt-2 divide-y divide-border/60">
+      {linkedExpenses.map((expense) => {
+        const activity = items.find((candidate) => candidate.id === expense.trip_item_id);
+        return (
+          <li key={expense.id} className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-1 last:pb-0">
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-sm">{expense.description || expense.category_name}</p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <span>{expense.date}</span>
+                {expense.payment_stage && (
+                  <span className={`rounded-sm px-1.5 py-0.5 text-[11px] font-medium ${stageStyles[expense.payment_stage]}`}>
+                    {stageLabels[expense.payment_stage]}
+                  </span>
+                )}
+                {activity && <span>· {activity.name}</span>}
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <span className="text-sm font-medium">{formatCurrency(expense.amount)}</span>
+              <Button variant="ghost" size="icon" aria-label={`Unlink ${expense.description || expense.category_name}`} onClick={() => onUnlink(expense)}>
+                <Unlink className="h-4 w-4 text-muted-foreground" />
+              </Button>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  ) : (
+    <p className="mt-2 text-xs text-muted-foreground">No actual payment linked yet.</p>
+  );
+
+  return (
+    <article className={`space-y-4 rounded-md border border-l-4 p-4 ${meta.accent}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="break-words font-semibold">{booking.name}</h3>
+            <span className={`inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-medium ${meta.badge}`}>
+              <StatusIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              {meta.label}
+            </span>
+          </div>
+          {metadata && <p className="mt-1 truncate text-sm text-muted-foreground">{metadata}</p>}
+        </div>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="icon" aria-label={`Edit ${booking.name}`} onClick={() => onEdit(booking)}><Pencil className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" aria-label={`Delete ${booking.name}`} onClick={() => onDelete(booking)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+        </div>
+      </div>
+
+      <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen} className="space-y-4">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="text-xs text-muted-foreground">{primaryLabel}</p>
+              <p className={`mt-0.5 text-xl font-semibold tabular-nums ${primaryClass}`}>{formatCurrency(primaryAmount)}</p>
+            </div>
+            {!settled && <p className="text-sm font-medium tabular-nums text-muted-foreground">{paidPercent}% paid</p>}
+          </div>
+          {!settled && (
+            <div className="relative">
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={paidPercent}
+                aria-label={`Payment progress for ${booking.name}`}
+                className="h-1.5 overflow-hidden rounded-full bg-muted"
+              >
+                <div className={`h-full rounded-full transition-[width] ${meta.bar}`} style={{ width: `${paidRatio * 100}%` }} />
+              </div>
+              {depositRatio !== null && depositRatio > 0 && depositRatio < 1 && (
+                <span
+                  className="absolute top-1/2 h-2.5 w-px -translate-y-1/2 bg-foreground/50"
+                  style={{ left: `${depositRatio * 100}%` }}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
+          )}
+          {depositTarget !== null && !depositReached && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Deposit {formatCurrency(depositTarget)} · {formatCurrency(depositShortfall)} short
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => onRecordPayment(booking)} disabled={!canRecordPayment}><Plus className="mr-2 h-4 w-4" /> Record payment</Button>
+          <CollapsibleTrigger asChild>
+            <Button size="sm" variant="ghost" className="gap-1.5">
+              Details
+              <ChevronDown className={`h-4 w-4 transition-transform ${detailsOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+            </Button>
+          </CollapsibleTrigger>
+        </div>
+
+        <CollapsibleContent className="space-y-4">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+            <div><dt className="text-xs text-muted-foreground">Category</dt><dd className="capitalize">{booking.category}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Payment plan</dt><dd>{booking.payment_arrangement === 'split' ? 'Deposit + balance' : 'Full payment'}</dd></div>
+            {booking.reference_number && <div className="min-w-0"><dt className="text-xs text-muted-foreground">Reference</dt><dd className="truncate">{booking.reference_number}</dd></div>}
+            <div><dt className="text-xs text-muted-foreground">Total</dt><dd className="tabular-nums">{formatCurrency(total)}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Paid</dt><dd className="tabular-nums">{formatCurrency(summary.paid)}</dd></div>
+          </dl>
+          {depositTarget !== null && (
+            <p className="text-xs text-muted-foreground">
+              Deposit target {formatCurrency(depositTarget)} · {depositReached ? 'reached' : `${formatCurrency(depositShortfall)} short`}
+            </p>
+          )}
+          {linkedItemNames.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Linked itinerary activities</p>
+              <div className="flex flex-wrap gap-1.5">
+                {linkedItemNames.map((name) => <span key={name} className="rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{name}</span>)}
+              </div>
+            </div>
+          )}
+          {booking.notes && (
+            <div className="space-y-1">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notes</p>
+              <p className="text-sm text-muted-foreground">{booking.notes}</p>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {booking.receipt_url && <Button asChild size="sm" variant="outline"><a href={booking.receipt_url} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" /> View document</a></Button>}
+            <Button size="sm" variant="ghost" onClick={() => onOpenLinkDialog(booking)}>Link payment</Button>
+          </div>
+
+          <div className="rounded-md bg-muted/30 p-3">
+            {isMobile ? (
+              <Collapsible open={paymentsExpanded} onOpenChange={setPaymentsOpen}>
+                <CollapsibleTrigger asChild>
+                  <Button type="button" variant="ghost" size="sm" className="h-auto w-full justify-between gap-2 px-0 hover:bg-transparent">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Linked payments · {linkedExpenses.length}</span>
+                    <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                      {formatCurrency(summary.paid)}
+                      <ChevronDown className={`h-4 w-4 transition-transform ${paymentsExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+                    </span>
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>{paymentItems}</CollapsibleContent>
+              </Collapsible>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Linked payments · {linkedExpenses.length}</p>
+                  <span className="text-xs text-muted-foreground">{formatCurrency(summary.paid)}</span>
+                </div>
+                {paymentItems}
+              </>
+            )}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </article>
+  );
+};
+
+const TravelBookings = ({ trip, bookings, bookingItems, items, days, expenses, ownedBookIds, userId, onSaveBooking, onDeleteBooking, onLinkExpense, onUnlinkExpense }: TravelBookingsProps) => {
   const [formOpen, setFormOpen] = useState(false);
   const [editingBooking, setEditingBooking] = useState<TripBooking | null>(null);
   const [bookingDraft, setBookingDraft] = useState<BookingDraft>(emptyBooking);
@@ -86,11 +420,24 @@ const TravelBookings = ({ trip, bookings, bookingItems, items, expenses, ownedBo
   const [linkBooking, setLinkBooking] = useState<TripBooking | null>(null);
   const [paymentBooking, setPaymentBooking] = useState<TripBooking | null>(null);
   const [unlinkTarget, setUnlinkTarget] = useState<LinkedExpense | null>(null);
+  const [statusFilter, setStatusFilter] = useState<BookingFilter>('all');
+  const isMobile = useIsMobile();
 
-  const paymentSummary = (booking: TripBooking) => summarizeBookingPayments(
-    Number(booking.total_price),
-    expenses.filter((expense) => expense.booking_id === booking.id).map((expense) => expense.amount),
-  );
+  const orderedItems = useMemo(() => sortTripItemsBySchedule(items, days), [items, days]);
+
+  const bookingStates = useMemo(() => {
+    const paidByBooking = new Map<string, number>();
+    for (const expense of expenses) {
+      if (!expense.booking_id) continue;
+      paidByBooking.set(expense.booking_id, (paidByBooking.get(expense.booking_id) ?? 0) + expense.amount);
+    }
+    const states = new Map<string, { summary: ReturnType<typeof summarizeBookingPayments>; status: BookingPaymentStatus }>();
+    for (const booking of bookings) {
+      const summary = summarizeBookingPayments(Number(booking.total_price), [paidByBooking.get(booking.id) ?? 0]);
+      states.set(booking.id, { summary, status: getBookingPaymentStatus(booking, summary.paid) });
+    }
+    return states;
+  }, [bookings, expenses]);
 
   const expensesByBooking = useMemo(() => {
     const groups = new Map<string, LinkedExpense[]>();
@@ -110,6 +457,34 @@ const TravelBookings = ({ trip, bookings, bookingItems, items, expenses, ownedBo
       .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)),
     [expenses],
   );
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<BookingPaymentStatus, number> = {
+      unpaid: 0,
+      partial: 0,
+      'deposit-paid': 0,
+      paid: 0,
+      overpaid: 0,
+    };
+    for (const state of bookingStates.values()) counts[state.status] += 1;
+    return counts;
+  }, [bookingStates]);
+
+  const visibleBookings = useMemo(() => {
+    return bookings
+      .filter((booking) => statusFilter === 'all' || bookingStates.get(booking.id)?.status === statusFilter)
+      .slice()
+      .sort((a, b) => {
+        const statusA = bookingStates.get(a.id)?.status ?? 'paid';
+        const statusB = bookingStates.get(b.id)?.status ?? 'paid';
+        return bookingStatusPriority[statusA] - bookingStatusPriority[statusB]
+          || (a.booking_date ?? '9999-12-31').localeCompare(b.booking_date ?? '9999-12-31')
+          || a.name.localeCompare(b.name);
+      });
+  }, [bookingStates, bookings, statusFilter]);
+
+  const summaryFor = (booking: TripBooking) => bookingStates.get(booking.id)?.summary
+    ?? summarizeBookingPayments(Number(booking.total_price), []);
 
   const openNewBooking = () => {
     setEditingBooking(null);
@@ -179,91 +554,64 @@ const TravelBookings = ({ trip, bookings, bookingItems, items, expenses, ownedBo
         <section className="space-y-3">
           <div>
             <h3 className="text-base font-semibold">Bookings</h3>
-            <p className="text-sm text-muted-foreground">Each booking shows its own linked payments, so planned and actual amounts stay together.</p>
+            <p className="text-sm text-muted-foreground">Each booking shows its own linked payments. Colors and payment progress highlight what is still due.</p>
+          </div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filter bookings by payment status">
+            {bookingFilters.map((filter) => {
+              const active = statusFilter === filter.value;
+              const count = filter.value === 'all' ? bookings.length : statusCounts[filter.value];
+              return (
+                <Button
+                  key={filter.value}
+                  type="button"
+                  size="sm"
+                  variant={active ? 'secondary' : 'outline'}
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter(filter.value)}
+                  className="h-8 gap-1.5"
+                >
+                  {filter.value !== 'all' && <span className={`h-2 w-2 rounded-full ${bookingStatusMeta[filter.value].dot}`} aria-hidden="true" />}
+                  {filter.label}
+                  <span className={`rounded-sm px-1 text-[11px] ${active ? 'bg-background/80 text-foreground' : 'bg-muted text-muted-foreground'}`}>{count}</span>
+                </Button>
+              );
+            })}
           </div>
           <div className="space-y-3">
-            {bookings.map((booking) => {
-              const summary = paymentSummary(booking);
+            {visibleBookings.length ? visibleBookings.map((booking) => {
+              const state = bookingStates.get(booking.id);
+              const summary = state?.summary ?? summarizeBookingPayments(Number(booking.total_price), []);
+              const status = state?.status ?? getBookingPaymentStatus(booking, summary.paid);
               const linkedExpenses = expensesByBooking.get(booking.id) ?? [];
               const linkedItems = bookingItems.filter((link) => link.booking_id === booking.id).flatMap((link) => {
                 const item = items.find((candidate) => candidate.id === link.trip_item_id);
                 return item ? [item.name] : [];
               });
-              const receiptUrl = booking.receipt_url;
-              const statusLabel = summary.isOverpaid ? 'Overpaid' : summary.isPaid ? 'Paid' : 'Outstanding';
-              const statusClass = summary.isOverpaid
-                ? 'bg-destructive/10 text-destructive'
-                : summary.isPaid
-                  ? 'bg-primary/10 text-primary'
-                  : 'bg-muted text-muted-foreground';
               return (
-                <article key={booking.id} className="space-y-4 rounded-md border p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="break-words font-semibold">{booking.name}</h3>
-                        <span className="rounded-sm bg-muted px-2 py-0.5 text-xs capitalize text-muted-foreground">{booking.category}</span>
-                        <span className={`rounded-sm px-2 py-0.5 text-xs ${statusClass}`}>{statusLabel}</span>
-                      </div>
-                      <p className="mt-1 text-sm text-muted-foreground">{booking.supplier || 'No supplier'}{booking.booking_date ? ` · ${booking.booking_date}` : ''}{booking.reference_number ? ` · Ref ${booking.reference_number}` : ''}</p>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <Button variant="ghost" size="icon" aria-label={`Edit ${booking.name}`} onClick={() => openEditBooking(booking)}><Pencil className="h-4 w-4" /></Button>
-                      <Button variant="ghost" size="icon" aria-label={`Delete ${booking.name}`} onClick={() => setDeleteTarget(booking)}><Trash2 className="h-4 w-4 text-destructive" /></Button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-sm">
-                    <div><p className="text-xs text-muted-foreground">Total</p><p className="mt-1 font-medium">{formatCurrency(Number(booking.total_price))}</p></div>
-                    <div><p className="text-xs text-muted-foreground">Actual payments</p><p className="mt-1 font-medium">{formatCurrency(summary.paid)}</p></div>
-                    <div><p className="text-xs text-muted-foreground">Remaining</p><p className="mt-1 font-medium">{formatCurrency(summary.remaining)}</p></div>
-                  </div>
-                  {summary.isOverpaid && <p className="text-xs text-destructive">Payments exceed this booking total by {formatCurrency(summary.paid - Number(booking.total_price))}.</p>}
-                  {booking.expected_deposit_amount !== null && <p className="text-xs text-muted-foreground">Expected deposit: {formatCurrency(Number(booking.expected_deposit_amount))} · {booking.payment_arrangement === 'split' ? 'Deposit + balance' : 'Full payment'}</p>}
-                  {linkedItems.length > 0 && <p className="text-xs text-muted-foreground">Linked plan: {linkedItems.join(' · ')}</p>}
-                  {booking.notes && <p className="text-sm text-muted-foreground">{booking.notes}</p>}
-
-                  <div className="rounded-md bg-muted/30 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Linked payments</p>
-                      <span className="text-xs text-muted-foreground">{formatCurrency(summary.paid)}</span>
-                    </div>
-                    {linkedExpenses.length ? (
-                      <ul className="mt-2 divide-y divide-border/60">
-                        {linkedExpenses.map((expense) => {
-                          const activity = items.find((candidate) => candidate.id === expense.trip_item_id);
-                          return (
-                            <li key={expense.id} className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-1 last:pb-0">
-                              <div className="min-w-0 flex-1">
-                                <p className="break-words text-sm">{expense.description || expense.category_name}</p>
-                                <p className="text-xs text-muted-foreground">
-                                  {expense.date}
-                                  {getStageLabel(expense.payment_stage) ? ` · ${getStageLabel(expense.payment_stage)}` : ''}
-                                  {activity ? ` · ${activity.name}` : ''}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <span className="text-sm font-medium">{formatCurrency(expense.amount)}</span>
-                                <Button variant="ghost" size="icon" aria-label={`Unlink ${expense.description || expense.category_name}`} onClick={() => setUnlinkTarget(expense)}>
-                                  <Unlink className="h-4 w-4 text-muted-foreground" />
-                                </Button>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    ) : (
-                      <p className="mt-2 text-xs text-muted-foreground">No actual payment linked yet.</p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {receiptUrl && <Button asChild size="sm" variant="outline"><a href={receiptUrl} target="_blank" rel="noreferrer"><ExternalLink className="mr-2 h-4 w-4" /> Supporting document</a></Button>}
-                    <Button size="sm" variant="outline" onClick={() => { setPaymentBooking(booking); }} disabled={!ownedBookIds.length}><Plus className="mr-2 h-4 w-4" /> Record payment</Button>
-                    <Button size="sm" variant="ghost" onClick={() => openLinkDialog(booking)}>Link payment</Button>
-                  </div>
-                </article>
+                <BookingCard
+                  key={booking.id}
+                  booking={booking}
+                  summary={summary}
+                  status={status}
+                  linkedExpenses={linkedExpenses}
+                  linkedItemNames={linkedItems}
+                  items={items}
+                  isMobile={isMobile}
+                  canRecordPayment={ownedBookIds.length > 0}
+                  onEdit={openEditBooking}
+                  onDelete={setDeleteTarget}
+                  onRecordPayment={setPaymentBooking}
+                  onOpenLinkDialog={openLinkDialog}
+                  onUnlink={setUnlinkTarget}
+                />
               );
-            })}
+            }) : (
+              <div className="rounded-md border border-dashed p-6 text-center">
+                <p className="font-medium">No bookings match this filter.</p>
+                <p className="mt-1 text-sm text-muted-foreground">Try another status or show all bookings.</p>
+                <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={() => setStatusFilter('all')}>Show all bookings</Button>
+              </div>
+            )}
           </div>
         </section>
       ) : (
@@ -304,9 +652,9 @@ const TravelBookings = ({ trip, bookings, bookingItems, items, expenses, ownedBo
         </section>
       )}
 
-      <BookingFormDialog open={formOpen} onOpenChange={setFormOpen} trip={trip} items={items} draft={bookingDraft} setDraft={setBookingDraft} selectedItemIds={selectedItemIds} setSelectedItemIds={setSelectedItemIds} errorMessage={formError} editing={editingBooking} onSubmit={submitBooking} />
-      <LinkExpenseDialog open={linkOpen} onOpenChange={setLinkOpen} userId={userId} items={items} expenses={expenses} initialBooking={linkBooking} onLink={onLinkExpense} />
-      {paymentBooking && <BookingPaymentDialog booking={paymentBooking} trip={trip} paidAmount={paymentSummary(paymentBooking).paid} ownedBookIds={ownedBookIds} onClose={() => setPaymentBooking(null)} onLinkExpense={onLinkExpense} />}
+      <BookingFormDialog open={formOpen} onOpenChange={setFormOpen} trip={trip} items={orderedItems} draft={bookingDraft} setDraft={setBookingDraft} selectedItemIds={selectedItemIds} setSelectedItemIds={setSelectedItemIds} errorMessage={formError} editing={editingBooking} onSubmit={submitBooking} />
+      <LinkExpenseDialog open={linkOpen} onOpenChange={setLinkOpen} userId={userId} items={orderedItems} days={days} expenses={expenses} initialBooking={linkBooking} onLink={onLinkExpense} />
+      {paymentBooking && <BookingPaymentDialog booking={paymentBooking} trip={trip} paidAmount={summaryFor(paymentBooking).paid} ownedBookIds={ownedBookIds} onClose={() => setPaymentBooking(null)} onLinkExpense={onLinkExpense} />}
 
       <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
@@ -381,12 +729,13 @@ interface LinkExpenseDialogProps {
   onOpenChange: (open: boolean) => void;
   userId: string;
   items: TripItem[];
+  days: TripDay[];
   expenses: LinkedExpense[];
   initialBooking: TripBooking | null;
   onLink: (draft: ExpenseLinkDraft) => Promise<void>;
 }
 
-const LinkExpenseDialog = ({ open, onOpenChange, userId, items, expenses, initialBooking, onLink }: LinkExpenseDialogProps) => {
+const LinkExpenseDialog = ({ open, onOpenChange, userId, items, days, expenses, initialBooking, onLink }: LinkExpenseDialogProps) => {
   const [available, setAvailable] = useState<AvailableExpense[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState('');
@@ -421,6 +770,18 @@ const LinkExpenseDialog = ({ open, onOpenChange, userId, items, expenses, initia
   }, [open, userId, initialBooking]);
 
   const categoryOptions = useMemo(() => [...new Map(available.map((expense) => [expense.category_id, expense.category_name])).entries()], [available]);
+  const dayGroups = useMemo(() => {
+    const dateByDay = new Map(days.map((day) => [day.id, day.date]));
+    return [...days]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((day) => ({
+        day,
+        items: items
+          .filter((item) => item.trip_day_id === day.id)
+          .sort((a, b) => compareTripItemsBySchedule(a, b, dateByDay)),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [days, items]);
   const filtered = useMemo(() => available.filter((expense) => {
     const searchText = `${expense.description} ${expense.category_name} ${expense.amount}`.toLowerCase();
     return (!query || searchText.includes(query.toLowerCase()))
@@ -490,7 +851,22 @@ const LinkExpenseDialog = ({ open, onOpenChange, userId, items, expenses, initia
             </div>
             <div className="space-y-2">
               <Label>Itinerary activity (optional)</Label>
-              <Select value={tripItemId} onValueChange={setTripItemId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No activity</SelectItem>{items.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select>
+              <Select value={tripItemId} onValueChange={setTripItemId}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No activity</SelectItem>
+                  {dayGroups.map(({ day, items: dayItems }) => (
+                    <SelectGroup key={day.id}>
+                      <SelectLabel>{format(parseISO(day.date), 'EEE, d MMM')}</SelectLabel>
+                      {dayItems.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {item.start_time ? `${item.start_time.slice(0, 5)} · ` : ''}{item.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-2">
               <Label>Payment stage</Label>

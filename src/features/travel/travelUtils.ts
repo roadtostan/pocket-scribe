@@ -1,6 +1,6 @@
 import { format, parseISO } from 'date-fns';
 import { formatCurrency } from '@/lib/formatCurrency';
-import type { Trip, TripBooking, TripDestination, TripDestinationDraft } from './types';
+import type { Trip, TripBooking, TripDay, TripDestination, TripDestinationDraft, TripItem } from './types';
 
 export type TripStatus = 'upcoming' | 'ongoing' | 'completed';
 
@@ -139,6 +139,40 @@ export function summarizeBookingPayments(totalPrice: number, paymentAmounts: num
     isPaid: paid >= totalPrice,
     isOverpaid: paid > totalPrice,
   };
+}
+
+export type BookingPaymentStatus = 'unpaid' | 'partial' | 'deposit-paid' | 'paid' | 'overpaid';
+
+export function getBookingPaymentStatus(
+  booking: Pick<TripBooking, 'total_price' | 'payment_arrangement' | 'expected_deposit_amount'>,
+  paid: number,
+): BookingPaymentStatus {
+  const total = Number(booking.total_price);
+  if (paid > total) return 'overpaid';
+  if (paid >= total) return 'paid';
+  if (paid <= 0) return 'unpaid';
+  const deposit = booking.expected_deposit_amount === null ? null : Number(booking.expected_deposit_amount);
+  if (booking.payment_arrangement === 'split' && deposit !== null && deposit > 0 && paid >= deposit) return 'deposit-paid';
+  return 'partial';
+}
+
+export function compareTripItemsBySchedule(
+  a: TripItem,
+  b: TripItem,
+  dateByDay: Map<string, string>,
+): number {
+  const dateCompare = (dateByDay.get(a.trip_day_id) ?? '9999-12-31').localeCompare(dateByDay.get(b.trip_day_id) ?? '9999-12-31');
+  if (dateCompare) return dateCompare;
+  // Activities without a start time go after timed activities on the same day.
+  const timeCompare = (a.start_time ?? '99:99:99').localeCompare(b.start_time ?? '99:99:99');
+  if (timeCompare) return timeCompare;
+  if (a.sort_order !== b.sort_order) return a.sort_order - b.sort_order;
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+export function sortTripItemsBySchedule(items: TripItem[], days: TripDay[]): TripItem[] {
+  const dateByDay = new Map(days.map((day) => [day.id, day.date]));
+  return [...items].sort((a, b) => compareTripItemsBySchedule(a, b, dateByDay));
 }
 
 export function summarizeBookings(bookings: TripBooking[], expenses: Array<{ booking_id: string | null; amount: number }>) {
