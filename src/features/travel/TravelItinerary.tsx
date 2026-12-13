@@ -367,7 +367,7 @@ const TravelItinerary = ({ trip, destinations, days, items, onSaveItem, onDelete
                 <ActivityLocationPicker
                   latitude={draft.latitude}
                   longitude={draft.longitude}
-                  destination={getDestinationsForDate(destinations, draft.date).map((destination) => destination.name).join(' ')}
+                  destination={getDestinationsForDate(destinations, draft.date)[0]?.name ?? ''}
                   onChange={(latitude, longitude) => setDraft((current) => ({ ...current, latitude, longitude }))}
                   onSelectPlace={(location) => setDraft((current) => ({ ...current, location }))}
                   onClear={() => setDraft((current) => ({ ...current, latitude: null, longitude: null }))}
