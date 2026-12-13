@@ -27,74 +27,107 @@ interface GeocodeBias {
   longitude: number;
 }
 
-interface PhotonFeature {
-  geometry?: { coordinates?: [number, number] };
-  properties?: {
-    name?: string;
-    street?: string;
-    housenumber?: string;
-    district?: string;
-    city?: string;
-    state?: string;
-    postcode?: string;
-    country?: string;
-  };
+interface OpenMeteoResult {
+  name?: string;
+  latitude?: number;
+  longitude?: number;
+  country?: string;
+  admin1?: string;
+  admin2?: string;
+}
+
+interface OpenMeteoResponse {
+  results?: OpenMeteoResult[];
 }
 
 const geocodeCache = new Map<string, GeocodeResult[]>();
-// A custom URL keeps the old Nominatim-compatible behaviour. Without one we
-// default to Photon, which allows direct browser requests (CORS) without a key.
-const customGeocodeUrl = import.meta.env.VITE_TRAVEL_GEOCODE_URL;
-const photonUrl = 'https://photon.komoot.io/api/';
+// Photon (photon.komoot.io) now fails from the hosted origin, so Nominatim is
+// the default geocoder. A custom URL still overrides it and is treated as a
+// Nominatim-compatible endpoint. Open-Meteo is the fallback because it also
+// allows direct browser (CORS) requests without an API key.
+const nominatimBaseUrl = (import.meta.env.VITE_TRAVEL_GEOCODE_URL || 'https://nominatim.openstreetmap.org').replace(/\/+$/, '');
+const openMeteoUrl = 'https://geocoding-api.open-meteo.com/v1/search';
+const NOMINATIM_MIN_INTERVAL_MS = 1100;
 
-function photonLabel(feature: PhotonFeature): string {
-  const properties = feature.properties ?? {};
-  const street = [properties.street, properties.housenumber].filter(Boolean).join(' ');
-  const parts = [
-    properties.name,
-    street,
-    properties.district,
-    properties.city,
-    properties.state,
-    properties.postcode,
-    properties.country,
-  ].flatMap((part) => part?.trim() ? [part.trim()] : []);
-  return [...new Set(parts)].join(', ');
-}
+let lastNominatimRequestAt = 0;
 
-async function searchPhoton(query: string, signal: AbortSignal, bias?: GeocodeBias): Promise<GeocodeResult[]> {
-  const url = new URL(photonUrl);
-  url.searchParams.set('q', query.trim());
-  url.searchParams.set('limit', '5');
-  url.searchParams.set('lang', 'en');
-  if (bias) {
-    url.searchParams.set('lat', String(bias.latitude));
-    url.searchParams.set('lon', String(bias.longitude));
-    url.searchParams.set('zoom', '9');
+const isAbortError = (error: unknown): boolean =>
+  (error instanceof DOMException && error.name === 'AbortError') ||
+  (error instanceof Error && error.name === 'AbortError');
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function throttleNominatim(signal: AbortSignal): Promise<void> {
+  const elapsed = Date.now() - lastNominatimRequestAt;
+  if (elapsed < NOMINATIM_MIN_INTERVAL_MS) {
+    await wait(NOMINATIM_MIN_INTERVAL_MS - elapsed);
   }
-  const response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
-  if (!response.ok) throw new Error('Location search is unavailable right now.');
-  const data = await response.json() as { features?: PhotonFeature[] };
-  return (data.features ?? []).flatMap((feature) => {
-    const coordinates = feature.geometry?.coordinates;
-    if (!coordinates || coordinates.length < 2) return [];
-    return [{
-      display_name: photonLabel(feature),
-      lat: String(coordinates[1]),
-      lon: String(coordinates[0]),
-    }];
-  }).filter((result) => result.display_name);
+  if (signal.aborted) throw new DOMException('The search was cancelled.', 'AbortError');
+  lastNominatimRequestAt = Date.now();
 }
 
-async function searchNominatim(query: string, signal: AbortSignal, baseUrl: string): Promise<GeocodeResult[]> {
-  const url = new URL('/search', baseUrl);
+async function searchNominatim(
+  query: string,
+  signal: AbortSignal,
+  bias?: GeocodeBias,
+): Promise<GeocodeResult[]> {
+  await throttleNominatim(signal);
+  const base = nominatimBaseUrl.endsWith('/') ? nominatimBaseUrl : `${nominatimBaseUrl}/`;
+  const url = new URL('search', base);
   url.searchParams.set('format', 'jsonv2');
   url.searchParams.set('limit', '5');
   url.searchParams.set('accept-language', 'en');
   url.searchParams.set('q', query.trim());
+  if (bias) {
+    // Prefer results near the destination without excluding other matches.
+    const delta = 0.75;
+    url.searchParams.set('viewbox', [
+      bias.longitude - delta,
+      bias.latitude + delta,
+      bias.longitude + delta,
+      bias.latitude - delta,
+    ].join(','));
+    url.searchParams.set('bounded', '0');
+  }
   const response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
   if (!response.ok) throw new Error('Location search is unavailable right now.');
   return await response.json() as GeocodeResult[];
+}
+
+function openMeteoLabel(result: OpenMeteoResult): string {
+  const parts = [result.name, result.admin2, result.admin1, result.country]
+    .flatMap((part) => part?.trim() ? [part.trim()] : []);
+  return [...new Set(parts)].join(', ');
+}
+
+async function searchOpenMeteo(
+  query: string,
+  signal: AbortSignal,
+  bias?: GeocodeBias,
+): Promise<GeocodeResult[]> {
+  const url = new URL(openMeteoUrl);
+  url.searchParams.set('name', query.trim());
+  url.searchParams.set('count', '5');
+  url.searchParams.set('language', 'en');
+  url.searchParams.set('format', 'json');
+  const response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error('Location search is unavailable right now.');
+  const data = await response.json() as OpenMeteoResponse;
+  const results = (data.results ?? []).flatMap((result) => {
+    if (typeof result.latitude !== 'number' || typeof result.longitude !== 'number') return [];
+    const label = openMeteoLabel(result);
+    if (!label) return [];
+    return [{ display_name: label, lat: String(result.latitude), lon: String(result.longitude) }];
+  });
+  if (bias && results.length > 1) {
+    const distance = (result: GeocodeResult) => {
+      const latitudeDelta = Number(result.lat) - bias.latitude;
+      const longitudeDelta = Number(result.lon) - bias.longitude;
+      return latitudeDelta * latitudeDelta + longitudeDelta * longitudeDelta;
+    };
+    results.sort((a, b) => distance(a) - distance(b));
+  }
+  return results;
 }
 
 async function searchPlaces(query: string, signal: AbortSignal, bias?: GeocodeBias): Promise<GeocodeResult[]> {
@@ -103,9 +136,30 @@ async function searchPlaces(query: string, signal: AbortSignal, bias?: GeocodeBi
   const cacheKey = bias ? `${key}@${bias.latitude.toFixed(2)},${bias.longitude.toFixed(2)}` : key;
   const cached = geocodeCache.get(cacheKey);
   if (cached) return cached;
-  const results = customGeocodeUrl
-    ? await searchNominatim(query, signal, customGeocodeUrl)
-    : await searchPhoton(query, signal, bias);
+
+  let lastError: unknown = null;
+  let results: GeocodeResult[] = [];
+
+  try {
+    results = await searchNominatim(query, signal, bias);
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    lastError = error;
+  }
+
+  if (!results.length && !signal.aborted) {
+    try {
+      results = await searchOpenMeteo(query, signal, bias);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      if (lastError === null) lastError = error;
+    }
+  }
+
+  if (!results.length && lastError) {
+    throw lastError instanceof Error ? lastError : new Error('Could not search places.');
+  }
+
   geocodeCache.set(cacheKey, results);
   return results;
 }
@@ -191,8 +245,11 @@ const ActivityLocationPicker = ({ latitude, longitude, destination, onChange, on
       setResults(matches);
       if (!matches.length) setSearchError('No places found. Try a more specific name.');
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-      setSearchError(error instanceof Error ? error.message : 'Could not search places.');
+      if (isAbortError(error)) return;
+      const message = error instanceof Error && !(error instanceof TypeError)
+        ? error.message
+        : 'Location search is unavailable right now. Please try again.';
+      setSearchError(message);
     } finally {
       setSearching(false);
     }

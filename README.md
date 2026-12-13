@@ -50,7 +50,9 @@ The travel planner works without extra configuration. These optional environment
 | `VITE_TRAVEL_OSRM_URL` | `https://router.project-osrm.org` | OSRM server used for route geometry. |
 | `VITE_TRAVEL_OSRM_PROFILE` | `driving` | OSRM profile, such as `driving` or `walking`, depending on the server. |
 | `VITE_TRAVEL_ROUTE_MODE` | `osrm` | Set to `straight` to disable routing and always draw straight lines. |
-| `VITE_TRAVEL_GEOCODE_URL` | Photon (`https://photon.komoot.io`) | Optional Nominatim-compatible endpoint. When unset, the built-in Photon geocoder is used because it allows browser (CORS) requests without an API key. |
+| `VITE_TRAVEL_GEOCODE_URL` | Nominatim (`https://nominatim.openstreetmap.org`) | Optional Nominatim-compatible endpoint. When unset, the built-in Nominatim geocoder is used, with Open-Meteo as a fallback. Both allow browser (CORS) requests without an API key. |
+
+Location search uses Nominatim (throttled to about one request per second) and falls back to Open-Meteo when Nominatim fails or returns no matches. Photon is no longer used because requests to it fail from the hosted origin.
 
 If OSRM is unavailable, the map falls back to dashed straight lines. The public OSRM demo server has usage limits, so use your own server for heavy usage.
 
