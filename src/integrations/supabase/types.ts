@@ -821,13 +821,73 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_transaction: {
+        Args: {
+          p_book_id: string
+          p_amount: number
+          p_type: string
+          p_category_id: string
+          p_account_id: string
+          p_member_id: string
+          p_date: string
+          p_description: string
+        }
+        Returns: string
+      }
+      create_transfer: {
+        Args: {
+          p_book_id: string
+          p_amount: number
+          p_from_account_id: string
+          p_to_account_id: string
+          p_member_id: string
+          p_date: string
+          p_description: string
+        }
+        Returns: string
+      }
       decrement_balance: {
         Args: { account_id_param: string; amount_param: number }
         Returns: number
       }
+      delete_transaction: {
+        Args: { p_book_id: string; p_transaction_id: string }
+        Returns: string
+      }
+      delete_transfer: {
+        Args: { p_book_id: string; p_transfer_id: string }
+        Returns: string
+      }
       increment_balance: {
         Args: { account_id_param: string; amount_param: number }
         Returns: number
+      }
+      update_transaction: {
+        Args: {
+          p_book_id: string
+          p_transaction_id: string
+          p_amount: number
+          p_type: string
+          p_category_id: string
+          p_account_id: string
+          p_member_id: string
+          p_date: string
+          p_description: string
+        }
+        Returns: string
+      }
+      update_transfer: {
+        Args: {
+          p_book_id: string
+          p_transfer_id: string
+          p_amount: number
+          p_from_account_id: string
+          p_to_account_id: string
+          p_member_id: string
+          p_date: string
+          p_description: string
+        }
+        Returns: string
       }
       user_owns_book: { Args: { book_id_param: string }; Returns: boolean }
     }

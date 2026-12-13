@@ -57,6 +57,19 @@ type BookType = {
   name: string;
 };
 
+export type SaveTransactionResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string };
+
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (error instanceof Error && error.message) return error.message;
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback;
+};
+
 type FinanceContextType = {
   transactions: (TransactionType | TransferTransactionType)[];
   categories: CategoryType[];
@@ -69,8 +82,8 @@ type FinanceContextType = {
   session: Session | null;
   signOut: () => Promise<void>;
   
-  addTransaction: (transaction: Omit<TransactionType, 'id' | 'bookId'>) => Promise<string | null>;
-  deleteTransaction: (id: string) => void;
+  addTransaction: (transaction: Omit<TransactionType, 'id' | 'bookId'>) => Promise<SaveTransactionResult>;
+  deleteTransaction: (id: string) => Promise<SaveTransactionResult>;
   addCategory: (category: Omit<CategoryType, 'id' | 'sortOrder'>) => void;
   updateCategoryOrder: (categories: CategoryType[]) => Promise<void>;
   addAccount: (name: string, type: AccountType['type'], balance: number) => void;
@@ -83,9 +96,9 @@ type FinanceContextType = {
   fetchCategoriesForBook: (bookId: string) => void;
   fetchAccountsForBook: (bookId: string) => void;
   fetchMembersForBook: (bookId: string) => void;
-  addTransferTransaction: (transfer: Omit<TransferTransactionType, 'id' | 'bookId'>) => void;
-  updateTransaction: (id: string, transaction: Omit<TransactionType, 'id' | 'bookId'>) => void;
-  updateTransferTransaction: (id: string, transfer: Omit<TransferTransactionType, 'id' | 'bookId'>) => void;
+  addTransferTransaction: (transfer: Omit<TransferTransactionType, 'id' | 'bookId'>) => Promise<SaveTransactionResult>;
+  updateTransaction: (id: string, transaction: Omit<TransactionType, 'id' | 'bookId'>) => Promise<SaveTransactionResult>;
+  updateTransferTransaction: (id: string, transfer: Omit<TransferTransactionType, 'id' | 'bookId'>) => Promise<SaveTransactionResult>;
 };
 
 const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
@@ -409,363 +422,210 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
     ]);
   };
 
-  const addTransaction = async (transaction: Omit<TransactionType, 'id' | 'bookId'>): Promise<string | null> => {
+  const addTransaction = async (
+    transaction: Omit<TransactionType, 'id' | 'bookId'>
+  ): Promise<SaveTransactionResult> => {
+    const bookId = currentBook.id;
+
     try {
-      if (transaction.type === 'income') {
-        const { data: newBalance, error: accountError } = await supabase.rpc(
-          'increment_balance', 
-          { 
-            account_id_param: transaction.accountId, 
-            amount_param: transaction.amount 
-          }
-        );
-
-        if (accountError) throw accountError;
-
-        const { error: updateError } = await supabase
-          .from('accounts')
-          .update({ balance: newBalance })
-          .eq('id', transaction.accountId);
-
-        if (updateError) throw updateError;
-      } else {
-        const { data: newBalance, error: accountError } = await supabase.rpc(
-          'decrement_balance', 
-          { 
-            account_id_param: transaction.accountId, 
-            amount_param: transaction.amount 
-          }
-        );
-
-        if (accountError) throw accountError;
-
-        const { error: updateError } = await supabase
-          .from('accounts')
-          .update({ balance: newBalance })
-          .eq('id', transaction.accountId);
-
-        if (updateError) throw updateError;
-      }
-
-      const { data, error } = await supabase
-        .from('transactions')
-        .insert({
-          book_id: currentBook.id,
-          amount: transaction.amount,
-          type: transaction.type,
-          category_id: transaction.categoryId,
-          account_id: transaction.accountId,
-          member_id: transaction.memberId,
-          date: transaction.date,
-          description: transaction.description
-        })
-        .select()
-        .single();
+      const { data: transactionId, error } = await supabase.rpc('create_transaction', {
+        p_book_id: bookId,
+        p_amount: transaction.amount,
+        p_type: transaction.type,
+        p_category_id: transaction.categoryId,
+        p_account_id: transaction.accountId,
+        p_member_id: transaction.memberId,
+        p_date: transaction.date,
+        p_description: transaction.description || ''
+      });
 
       if (error) throw error;
+      if (!transactionId) throw new Error('The transaction was not saved.');
 
-      if (data) {
-        setTransactions(prev => [...prev, {
-          id: data.id,
-          bookId: data.book_id,
-          amount: data.amount,
-          type: data.type as 'income' | 'expense',
-          categoryId: data.category_id,
-          accountId: data.account_id,
-          memberId: data.member_id,
-          date: data.date,
-          description: data.description || ''
-        }]);
+      setTransactions(prev => [...prev, {
+        id: transactionId,
+        bookId,
+        amount: transaction.amount,
+        type: transaction.type,
+        categoryId: transaction.categoryId,
+        accountId: transaction.accountId,
+        memberId: transaction.memberId,
+        date: transaction.date,
+        description: transaction.description || ''
+      }]);
 
-        await fetchAccountsForBook(currentBook.id);
-        return data.id;
-      }
-      return null;
+      await fetchAccountsForBook(bookId);
+      return { ok: true, id: transactionId };
     } catch (error) {
       console.error('Error adding transaction:', error);
-      return null;
+      return {
+        ok: false,
+        error: getErrorMessage(error, 'Could not save the transaction. Please try again.')
+      };
     }
   };
 
-  const addTransferTransaction = async (transfer: Omit<TransferTransactionType, 'id' | 'bookId'>) => {
+  const addTransferTransaction = async (
+    transfer: Omit<TransferTransactionType, 'id' | 'bookId'>
+  ): Promise<SaveTransactionResult> => {
+    const bookId = currentBook.id;
+
     try {
-      const { data: fromAccountBalance, error: fromAccountError } = await supabase.rpc(
-        'decrement_balance', 
-        { 
-          account_id_param: transfer.fromAccountId, 
-          amount_param: transfer.amount 
-        }
-      );
-
-      if (fromAccountError) throw fromAccountError;
-
-      const { error: updateFromError } = await supabase
-        .from('accounts')
-        .update({ balance: fromAccountBalance })
-        .eq('id', transfer.fromAccountId);
-
-      if (updateFromError) throw updateFromError;
-
-      const { data: toAccountBalance, error: toAccountError } = await supabase.rpc(
-        'increment_balance', 
-        { 
-          account_id_param: transfer.toAccountId, 
-          amount_param: transfer.amount 
-        }
-      );
-
-      if (toAccountError) throw toAccountError;
-
-      const { error: updateToError } = await supabase
-        .from('accounts')
-        .update({ balance: toAccountBalance })
-        .eq('id', transfer.toAccountId);
-
-      if (updateToError) throw updateToError;
-
-      const { data, error } = await supabase
-        .from('transfer_transactions')
-        .insert({
-          book_id: currentBook.id,
-          from_account_id: transfer.fromAccountId,
-          to_account_id: transfer.toAccountId,
-          amount: transfer.amount,
-          date: transfer.date,
-          description: transfer.description,
-          member_id: transfer.memberId
-        })
-        .select()
-        .single();
+      const { data: transferId, error } = await supabase.rpc('create_transfer', {
+        p_book_id: bookId,
+        p_amount: transfer.amount,
+        p_from_account_id: transfer.fromAccountId,
+        p_to_account_id: transfer.toAccountId,
+        p_member_id: transfer.memberId,
+        p_date: transfer.date,
+        p_description: transfer.description || ''
+      });
 
       if (error) throw error;
+      if (!transferId) throw new Error('The transfer was not saved.');
 
-      if (data) {
-        setTransactions(prev => [...prev, {
-          id: data.id,
-          bookId: data.book_id,
-          amount: data.amount,
-          type: 'transfer' as const,
-          fromAccountId: data.from_account_id,
-          toAccountId: data.to_account_id,
-          memberId: data.member_id,
-          date: data.date,
-          description: data.description || ''
-        }]);
+      setTransactions(prev => [...prev, {
+        id: transferId,
+        bookId,
+        amount: transfer.amount,
+        type: 'transfer' as const,
+        fromAccountId: transfer.fromAccountId,
+        toAccountId: transfer.toAccountId,
+        memberId: transfer.memberId,
+        date: transfer.date,
+        description: transfer.description || ''
+      }]);
 
-        await fetchAccountsForBook(currentBook.id);
-      }
+      await fetchAccountsForBook(bookId);
+      return { ok: true, id: transferId };
     } catch (error) {
       console.error('Error adding transfer:', error);
+      return {
+        ok: false,
+        error: getErrorMessage(error, 'Could not save the transfer. Please try again.')
+      };
     }
   };
 
-  const deleteTransaction = async (id: string) => {
+  const deleteTransaction = async (id: string): Promise<SaveTransactionResult> => {
+    const bookId = currentBook.id;
+    const transaction = transactions.find(t => t.id === id);
+
+    if (!transaction) {
+      return { ok: false, error: 'Transaction not found.' };
+    }
+
     try {
-      // First, check if it's a regular transaction
-      const transaction = transactions.find(t => t.id === id);
-      if (!transaction) return;
-
-      if ('type' in transaction && (transaction.type === 'income' || transaction.type === 'expense')) {
-        // Get the account's current balance
-        const { data: accountData, error: accountError } = await supabase
-          .from('accounts')
-          .select('balance')
-          .eq('id', transaction.accountId)
-          .single();
-
-        if (accountError) throw accountError;
-
-        // Calculate the new balance
-        const newBalance = transaction.type === 'income' 
-          ? accountData.balance - transaction.amount  // Reverse income
-          : accountData.balance + transaction.amount; // Reverse expense
-
-        // Update the account balance
-        const { error: updateError } = await supabase
-          .from('accounts')
-          .update({ balance: newBalance })
-          .eq('id', transaction.accountId);
-
-        if (updateError) throw updateError;
-
-        // Delete the transaction
-        const { error: deleteError } = await supabase
-          .from('transactions')
-          .delete()
-          .eq('id', id);
-
-        if (deleteError) throw deleteError;
-      } else if (transaction.type === 'transfer') {
-        // It's a transfer transaction
-        const transfer = transaction as TransferTransactionType;
-        
-        // Reverse the transfer by updating both accounts
-        const { data: fromAccountData, error: fromAccountError } = await supabase
-          .from('accounts')
-          .select('balance')
-          .eq('id', transfer.fromAccountId)
-          .single();
-        
-        if (fromAccountError) throw fromAccountError;
-        
-        // Increase the balance of the from account (reversing the decrease)
-        const newFromBalance = fromAccountData.balance + transfer.amount;
-        
-        const { error: updateFromError } = await supabase
-          .from('accounts')
-          .update({ balance: newFromBalance })
-          .eq('id', transfer.fromAccountId);
-
-        if (updateFromError) throw updateFromError;
-        
-        // Get the to account's balance
-        const { data: toAccountData, error: toAccountError } = await supabase
-          .from('accounts')
-          .select('balance')
-          .eq('id', transfer.toAccountId)
-          .single();
-        
-        if (toAccountError) throw toAccountError;
-        
-        // Decrease the balance of the to account (reversing the increase)
-        const newToBalance = toAccountData.balance - transfer.amount;
-        
-        const { error: updateToError } = await supabase
-          .from('accounts')
-          .update({ balance: newToBalance })
-          .eq('id', transfer.toAccountId);
-
-        if (updateToError) throw updateToError;
-
-        // Delete the transfer transaction from the transfer_transactions table
-        const { error: deleteError } = await supabase
-          .from('transfer_transactions')
-          .delete()
-          .eq('id', id);
-
-        if (deleteError) throw deleteError;
+      if (transaction.type === 'transfer') {
+        const { error } = await supabase.rpc('delete_transfer', {
+          p_book_id: bookId,
+          p_transfer_id: id
+        });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.rpc('delete_transaction', {
+          p_book_id: bookId,
+          p_transaction_id: id
+        });
+        if (error) throw error;
       }
 
-      // Update local state
       setTransactions(prev => prev.filter(t => t.id !== id));
-      await fetchAccountsForBook(currentBook.id);
+      await fetchAccountsForBook(bookId);
+      return { ok: true, id };
     } catch (error) {
       console.error('Error deleting transaction:', error);
+      return {
+        ok: false,
+        error: getErrorMessage(error, 'Could not delete the transaction. Please try again.')
+      };
     }
   };
 
-  const updateTransaction = async (id: string, transaction: Omit<TransactionType, 'id' | 'bookId'>) => {
+  const updateTransaction = async (
+    id: string,
+    transaction: Omit<TransactionType, 'id' | 'bookId'>
+  ): Promise<SaveTransactionResult> => {
+    const bookId = currentBook.id;
+
     try {
-      const oldTransaction = transactions.find(t => t.id === id);
-      if (!oldTransaction || oldTransaction.type === 'transfer') return;
-
-      const oldTx = oldTransaction as TransactionType;
-
-      // Reverse old balance
-      if (oldTx.type === 'income') {
-        const { data: oldBal } = await supabase.from('accounts').select('balance').eq('id', oldTx.accountId).single();
-        if (oldBal) await supabase.from('accounts').update({ balance: oldBal.balance - oldTx.amount }).eq('id', oldTx.accountId);
-      } else {
-        const { data: oldBal } = await supabase.from('accounts').select('balance').eq('id', oldTx.accountId).single();
-        if (oldBal) await supabase.from('accounts').update({ balance: oldBal.balance + oldTx.amount }).eq('id', oldTx.accountId);
-      }
-
-      // Apply new balance
-      if (transaction.type === 'income') {
-        const { data: newBal } = await supabase.from('accounts').select('balance').eq('id', transaction.accountId).single();
-        if (newBal) await supabase.from('accounts').update({ balance: newBal.balance + transaction.amount }).eq('id', transaction.accountId);
-      } else {
-        const { data: newBal } = await supabase.from('accounts').select('balance').eq('id', transaction.accountId).single();
-        if (newBal) await supabase.from('accounts').update({ balance: newBal.balance - transaction.amount }).eq('id', transaction.accountId);
-      }
-
-      const { data, error } = await supabase
-        .from('transactions')
-        .update({
-          amount: transaction.amount,
-          type: transaction.type,
-          category_id: transaction.categoryId,
-          account_id: transaction.accountId,
-          member_id: transaction.memberId,
-          date: transaction.date,
-          description: transaction.description
-        })
-        .eq('id', id)
-        .select()
-        .single();
+      const { error } = await supabase.rpc('update_transaction', {
+        p_book_id: bookId,
+        p_transaction_id: id,
+        p_amount: transaction.amount,
+        p_type: transaction.type,
+        p_category_id: transaction.categoryId,
+        p_account_id: transaction.accountId,
+        p_member_id: transaction.memberId,
+        p_date: transaction.date,
+        p_description: transaction.description || ''
+      });
 
       if (error) throw error;
 
-      if (data) {
-        setTransactions(prev => prev.map(t => t.id === id ? {
-          id: data.id,
-          bookId: data.book_id,
-          amount: data.amount,
-          type: data.type as 'income' | 'expense',
-          categoryId: data.category_id,
-          accountId: data.account_id,
-          memberId: data.member_id,
-          date: data.date,
-          description: data.description || ''
-        } : t));
-        await fetchAccountsForBook(currentBook.id);
-      }
+      setTransactions(prev => prev.map(t => t.id === id ? {
+        id,
+        bookId,
+        amount: transaction.amount,
+        type: transaction.type,
+        categoryId: transaction.categoryId,
+        accountId: transaction.accountId,
+        memberId: transaction.memberId,
+        date: transaction.date,
+        description: transaction.description || ''
+      } : t));
+
+      await fetchAccountsForBook(bookId);
+      return { ok: true, id };
     } catch (error) {
       console.error('Error updating transaction:', error);
+      return {
+        ok: false,
+        error: getErrorMessage(error, 'Could not update the transaction. Please try again.')
+      };
     }
   };
 
-  const updateTransferTransaction = async (id: string, transfer: Omit<TransferTransactionType, 'id' | 'bookId'>) => {
+  const updateTransferTransaction = async (
+    id: string,
+    transfer: Omit<TransferTransactionType, 'id' | 'bookId'>
+  ): Promise<SaveTransactionResult> => {
+    const bookId = currentBook.id;
+
     try {
-      const oldTransfer = transactions.find(t => t.id === id) as TransferTransactionType | undefined;
-      if (!oldTransfer) return;
-
-      // Reverse old transfer balances
-      const { data: oldFromBal } = await supabase.from('accounts').select('balance').eq('id', oldTransfer.fromAccountId).single();
-      if (oldFromBal) await supabase.from('accounts').update({ balance: oldFromBal.balance + oldTransfer.amount }).eq('id', oldTransfer.fromAccountId);
-      
-      const { data: oldToBal } = await supabase.from('accounts').select('balance').eq('id', oldTransfer.toAccountId).single();
-      if (oldToBal) await supabase.from('accounts').update({ balance: oldToBal.balance - oldTransfer.amount }).eq('id', oldTransfer.toAccountId);
-
-      // Apply new transfer balances
-      const { data: newFromBal } = await supabase.from('accounts').select('balance').eq('id', transfer.fromAccountId).single();
-      if (newFromBal) await supabase.from('accounts').update({ balance: newFromBal.balance - transfer.amount }).eq('id', transfer.fromAccountId);
-      
-      const { data: newToBal } = await supabase.from('accounts').select('balance').eq('id', transfer.toAccountId).single();
-      if (newToBal) await supabase.from('accounts').update({ balance: newToBal.balance + transfer.amount }).eq('id', transfer.toAccountId);
-
-      const { data, error } = await supabase
-        .from('transfer_transactions')
-        .update({
-          from_account_id: transfer.fromAccountId,
-          to_account_id: transfer.toAccountId,
-          amount: transfer.amount,
-          date: transfer.date,
-          description: transfer.description,
-          member_id: transfer.memberId
-        })
-        .eq('id', id)
-        .select()
-        .single();
+      const { error } = await supabase.rpc('update_transfer', {
+        p_book_id: bookId,
+        p_transfer_id: id,
+        p_amount: transfer.amount,
+        p_from_account_id: transfer.fromAccountId,
+        p_to_account_id: transfer.toAccountId,
+        p_member_id: transfer.memberId,
+        p_date: transfer.date,
+        p_description: transfer.description || ''
+      });
 
       if (error) throw error;
 
-      if (data) {
-        setTransactions(prev => prev.map(t => t.id === id ? {
-          id: data.id,
-          bookId: data.book_id,
-          amount: data.amount,
-          type: 'transfer' as const,
-          fromAccountId: data.from_account_id,
-          toAccountId: data.to_account_id,
-          memberId: data.member_id,
-          date: data.date,
-          description: data.description || ''
-        } : t));
-        await fetchAccountsForBook(currentBook.id);
-      }
+      setTransactions(prev => prev.map(t => t.id === id ? {
+        id,
+        bookId,
+        amount: transfer.amount,
+        type: 'transfer' as const,
+        fromAccountId: transfer.fromAccountId,
+        toAccountId: transfer.toAccountId,
+        memberId: transfer.memberId,
+        date: transfer.date,
+        description: transfer.description || ''
+      } : t));
+
+      await fetchAccountsForBook(bookId);
+      return { ok: true, id };
     } catch (error) {
       console.error('Error updating transfer:', error);
+      return {
+        ok: false,
+        error: getErrorMessage(error, 'Could not update the transfer. Please try again.')
+      };
     }
   };
 

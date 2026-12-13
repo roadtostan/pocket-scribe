@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFinance, TransactionType } from '@/context/FinanceContext';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,24 +18,35 @@ import {
 import { Calendar } from "@/components/ui/calendar";
 import { format } from "date-fns";
 import { id } from "date-fns/locale";
-import { CalendarIcon, ArrowLeftRight } from "lucide-react";
+import { CalendarIcon, ArrowLeftRight, ArrowDownLeft, ArrowUpRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import CategoryIcon from './CategoryIcon';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from 'sonner';
 import AddMemberDialog from './AddMemberDialog';
 import CategoryManager from './CategoryManager';
 import TravelLinkSuggestion, { type TripLinkSelection } from '@/features/travel/TravelLinkSuggestion';
 import { linkTransactionToTrip } from '@/features/travel/travelService';
+import { loadLastUsedDefaults, saveLastUsedDefaults } from '@/lib/transactionFormDefaults';
+
+type TransactionMode = 'income' | 'expense' | 'transfer';
+
+type FormErrors = Partial<Record<
+  'amount' | 'categoryId' | 'accountId' | 'toAccountId' | 'memberId',
+  string
+>>;
 
 const TransactionForm = () => {
-  const { categories, members, accounts, addTransaction, addTransferTransaction, user } = useFinance();
-  const [transactionType, setTransactionType] = useState<'income' | 'expense' | 'transfer'>('expense');
+  const { categories, members, accounts, currentBook, addTransaction, addTransferTransaction, user } = useFinance();
+  const [transactionType, setTransactionType] = useState<TransactionMode>('expense');
   const [date, setDate] = useState<Date>(new Date());
   const [amount, setAmount] = useState<string>('');
   const [displayAmount, setDisplayAmount] = useState<string>('');
-  const [categoryId, setCategoryId] = useState<string>('');
+  const [categoryByType, setCategoryByType] = useState<Record<'expense' | 'income', string>>({
+    expense: '',
+    income: '',
+  });
   const [accountId, setAccountId] = useState<string>('');
   const [toAccountId, setToAccountId] = useState<string>('');
   const [memberId, setMemberId] = useState<string>('');
@@ -43,44 +54,149 @@ const TransactionForm = () => {
   const [calculatorExpression, setCalculatorExpression] = useState<string>('');
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
   const [tripLink, setTripLink] = useState<TripLinkSelection | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
+  const [errors, setErrors] = useState<FormErrors>({});
   const dateKey = format(date, 'yyyy-MM-dd');
+
+  const categoryId = transactionType === 'transfer' ? '' : categoryByType[transactionType];
+
+  const filteredCategories = useMemo(() => {
+    return categories.filter(cat => {
+      if (transactionType === 'income') {
+        return cat.type === 'income' || cat.type === 'both';
+      }
+      return cat.type === 'expense' || cat.type === 'both';
+    }).sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [categories, transactionType]);
+
+  const clearError = (field: keyof FormErrors) => {
+    setErrors(prev => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  // Drop a category that no longer belongs to the active transaction type.
+  useEffect(() => {
+    if (transactionType === 'transfer') return;
+
+    const selected = categoryByType[transactionType];
+    if (selected && !filteredCategories.some(category => category.id === selected)) {
+      setCategoryByType(prev => ({ ...prev, [transactionType]: '' }));
+    }
+  }, [categoryByType, filteredCategories, transactionType]);
+
+  // Smart defaults: keep a valid selection, restore the last used one, or auto-select the only option.
+  useEffect(() => {
+    if (!currentBook?.id) return;
+
+    const saved = loadLastUsedDefaults(currentBook.id);
+
+    setAccountId(prev => {
+      if (prev && accounts.some(account => account.id === prev)) return prev;
+      if (saved.accountId && accounts.some(account => account.id === saved.accountId)) {
+        return saved.accountId;
+      }
+      return accounts.length === 1 ? accounts[0].id : '';
+    });
+
+    setMemberId(prev => {
+      if (prev && members.some(member => member.id === prev)) return prev;
+      if (saved.memberId && members.some(member => member.id === saved.memberId)) {
+        return saved.memberId;
+      }
+      return members.length === 1 ? members[0].id : '';
+    });
+  }, [accounts, members, currentBook?.id]);
+
+  const validateForm = (): FormErrors => {
+    const nextErrors: FormErrors = {};
+    const parsedAmount = parseFloat(amount);
+
+    if (!amount || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      nextErrors.amount = 'Enter an amount greater than zero.';
+    }
+
+    if (transactionType !== 'transfer') {
+      if (!categoryId || !filteredCategories.some(category => category.id === categoryId)) {
+        nextErrors.categoryId = 'Select a valid category.';
+      }
+    }
+
+    if (!accountId || !accounts.some(account => account.id === accountId)) {
+      nextErrors.accountId = transactionType === 'transfer'
+        ? 'Select a source account.'
+        : 'Select a valid account.';
+    }
+
+    if (transactionType === 'transfer') {
+      if (!toAccountId || !accounts.some(account => account.id === toAccountId)) {
+        nextErrors.toAccountId = 'Select a destination account.';
+      } else if (toAccountId === accountId) {
+        nextErrors.toAccountId = 'Source and destination accounts must be different.';
+      }
+    }
+
+    if (!memberId || !members.some(member => member.id === memberId)) {
+      nextErrors.memberId = 'Select a valid member.';
+    }
+
+    return nextErrors;
+  };
+
+  const resetAfterSuccess = () => {
+    setAmount('');
+    setDisplayAmount('');
+    setDescription('');
+    setShowCalculator(false);
+    setCalculatorExpression('');
+    if (transactionType !== 'transfer') {
+      const activeType = transactionType;
+      setCategoryByType(prev => ({ ...prev, [activeType]: '' }));
+    }
+    setToAccountId('');
+    setTripLink(null);
+    setErrors({});
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    let tripLinkFailed = false;
-    
-    if (transactionType === 'transfer') {
-      if (!amount || !accountId || !toAccountId || !memberId || accountId === toAccountId) {
-        toast.error('Please fill all required fields and select different accounts');
-        return;
-      }
+    if (submitInFlight.current) return;
 
+    const nextErrors = validateForm();
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      toast.error('Please fix the highlighted fields.');
+      return;
+    }
+
+    submitInFlight.current = true;
+    setIsSubmitting(true);
+    try {
       const parsedAmount = parseFloat(amount);
-      if (isNaN(parsedAmount) || parsedAmount <= 0) {
-        toast.error('Please enter a valid amount');
-        return;
-      }
 
-      addTransferTransaction({
-        fromAccountId: accountId,
-        toAccountId,
-        amount: parsedAmount,
-        memberId,
-        date: format(date, 'yyyy-MM-dd'),
-        description,
-        type: 'transfer'
-      });
+      if (transactionType === 'transfer') {
+        const result = await addTransferTransaction({
+          fromAccountId: accountId,
+          toAccountId,
+          amount: parsedAmount,
+          memberId,
+          date: dateKey,
+          description,
+          type: 'transfer'
+        });
 
-      toast.success('Transfer completed successfully');
-    } else {
-      if (!amount || !categoryId || !accountId || !memberId) {
-        toast.error('Please fill all required fields');
-        return;
-      }
+        if ('error' in result) {
+          toast.error(result.error);
+          return;
+        }
 
-      const parsedAmount = parseFloat(amount);
-      if (isNaN(parsedAmount) || parsedAmount <= 0) {
-        toast.error('Please enter a valid amount');
+        saveLastUsedDefaults(currentBook.id, { accountId, memberId });
+        resetAfterSuccess();
+        toast.success('Transfer added successfully');
         return;
       }
 
@@ -94,48 +210,42 @@ const TransactionForm = () => {
         description
       };
 
-      const transactionId = await addTransaction(newTransaction);
-      if (!transactionId) {
-        toast.error('Could not save this transaction. Please try again.');
+      const result = await addTransaction(newTransaction);
+
+      if ('error' in result) {
+        toast.error(result.error);
         return;
       }
+
+      let tripLinkFailed = false;
 
       if (tripLink) {
         try {
           await linkTransactionToTrip({
             tripId: tripLink.tripId,
-            transactionId,
+            transactionId: result.id,
             tripItemId: tripLink.itemId,
           });
         } catch {
           tripLinkFailed = true;
         }
       }
-    }
-    
-    // Reset form
-    setAmount('');
-    setDisplayAmount('');
-    setDescription('');
-    setShowCalculator(false);
-    setCalculatorExpression('');
-    setCategoryId('');
-    setToAccountId('');
-    setTripLink(null);
 
-    if (tripLinkFailed) {
-      toast.warning('Expense saved, but it could not be linked to the trip. You can link it later from the trip.');
-      return;
+      saveLastUsedDefaults(currentBook.id, { accountId, memberId });
+      resetAfterSuccess();
+
+      if (tripLinkFailed) {
+        toast.warning('Expense saved, but it could not be linked to the trip. You can link it later from the trip.');
+      } else {
+        toast.success(`${transactionType === 'income' ? 'Income' : 'Expense'} added successfully`);
+      }
+    } catch (error) {
+      toast.error('Could not save the transaction. Please try again.');
+    } finally {
+      submitInFlight.current = false;
+      setIsSubmitting(false);
     }
-    toast.success(`${transactionType === 'income' ? 'Income' : transactionType === 'expense' ? 'Expense' : 'Transfer'} added successfully`);
   };
-
-  const filteredCategories = categories.filter(cat => {
-    if (transactionType === 'income') {
-      return cat.type === 'income' || cat.type === 'both';
-    }
-    return cat.type === 'expense' || cat.type === 'both';
-  }).sort((a, b) => a.sortOrder - b.sortOrder);
 
   const formatWithDots = (value: string): string => {
     const parts = value.split('.');
@@ -148,6 +258,22 @@ const TransactionForm = () => {
     if (raw === '' || /^\d*$/.test(raw)) {
       setAmount(raw);
       setDisplayAmount(raw ? formatWithDots(raw) : '');
+      clearError('amount');
+    }
+  };
+
+  const handleCategoryChange = (value: string) => {
+    if (transactionType === 'transfer') return;
+    const activeType = transactionType;
+    setCategoryByType(prev => ({ ...prev, [activeType]: value }));
+    clearError('categoryId');
+  };
+
+  const handleAccountChange = (value: string) => {
+    setAccountId(value);
+    clearError('accountId');
+    if (toAccountId && toAccountId === value) {
+      setToAccountId('');
     }
   };
 
@@ -165,13 +291,13 @@ const TransactionForm = () => {
 
   const handleCalcCalculate = () => {
     try {
-      // eslint-disable-next-line no-eval
       const result = eval(calculatorExpression);
       const resultStr = Math.round(result).toString();
       setAmount(resultStr);
       setDisplayAmount(formatWithDots(resultStr));
       setCalculatorExpression('');
       setShowCalculator(false);
+      clearError('amount');
     } catch (error) {
       toast.error('Invalid expression');
     }
@@ -183,25 +309,34 @@ const TransactionForm = () => {
         <CardTitle>Add Transaction</CardTitle>
       </CardHeader>
       <CardContent>
-        <Tabs defaultValue="expense" className="mb-6">
+        <Tabs
+          value={transactionType}
+          onValueChange={(value) => {
+            setTransactionType(value as TransactionMode);
+            setErrors({});
+          }}
+          className="mb-6"
+        >
           <TabsList className="grid grid-cols-3">
-            <TabsTrigger 
-              value="expense" 
-              onClick={() => setTransactionType('expense')}
+            <TabsTrigger
+              value="expense"
+              disabled={isSubmitting}
               className={transactionType === 'expense' ? 'bg-expense text-white' : ''}
             >
+              <ArrowUpRight className="mr-2 h-4 w-4" />
               Expense
             </TabsTrigger>
-            <TabsTrigger 
-              value="income" 
-              onClick={() => setTransactionType('income')}
+            <TabsTrigger
+              value="income"
+              disabled={isSubmitting}
               className={transactionType === 'income' ? 'bg-income text-white' : ''}
             >
+              <ArrowDownLeft className="mr-2 h-4 w-4" />
               Income
             </TabsTrigger>
-            <TabsTrigger 
-              value="transfer" 
-              onClick={() => setTransactionType('transfer')}
+            <TabsTrigger
+              value="transfer"
+              disabled={isSubmitting}
               className={transactionType === 'transfer' ? 'bg-gray-800 text-white' : ''}
             >
               <ArrowLeftRight className="mr-2 h-4 w-4" />
@@ -210,238 +345,304 @@ const TransactionForm = () => {
           </TabsList>
         </Tabs>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="amount">Amount</Label>
-            <div className="flex gap-2">
-              <Input
-                id="amount"
-                name="amount"
-                value={displayAmount}
-                onChange={handleAmountChange}
-                placeholder="0"
-                inputMode="numeric"
-                className="flex-1"
-              />
-              <Button 
-                type="button" 
-                variant="outline"
-                onClick={() => setShowCalculator(!showCalculator)}
-              >
-                Calc
-              </Button>
+        <form onSubmit={handleSubmit} noValidate>
+          <fieldset disabled={isSubmitting} className="m-0 min-w-0 space-y-4 border-0 p-0">
+            <div className="space-y-2">
+              <Label htmlFor="amount">Amount *</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="amount"
+                  name="amount"
+                  value={displayAmount}
+                  onChange={handleAmountChange}
+                  placeholder="0"
+                  inputMode="numeric"
+                  className="flex-1"
+                  aria-invalid={errors.amount ? true : undefined}
+                  aria-describedby={errors.amount ? 'amount-error' : undefined}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowCalculator(!showCalculator)}
+                >
+                  Calc
+                </Button>
+              </div>
+              {errors.amount && (
+                <p id="amount-error" role="alert" className="text-sm text-destructive">
+                  {errors.amount}
+                </p>
+              )}
+              {showCalculator && (
+                <div className="p-4 border rounded-md bg-white mt-2">
+                  <div className="p-2 border rounded-md bg-gray-50 mb-3">
+                    {calculatorExpression || '0'}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {['7', '8', '9', '/'].map((key) => (
+                      <Button
+                        key={key}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCalcInput(key)}
+                      >
+                        {key}
+                      </Button>
+                    ))}
+                    {['4', '5', '6', '*'].map((key) => (
+                      <Button
+                        key={key}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCalcInput(key)}
+                      >
+                        {key}
+                      </Button>
+                    ))}
+                    {['1', '2', '3', '-'].map((key) => (
+                      <Button
+                        key={key}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleCalcInput(key)}
+                      >
+                        {key}
+                      </Button>
+                    ))}
+                    {['0', '.', '+', '='].map((key) => (
+                      <Button
+                        key={key}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => key === '=' ? handleCalcCalculate() : handleCalcInput(key)}
+                      >
+                        {key}
+                      </Button>
+                    ))}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCalcClear}
+                      className="col-span-2"
+                    >
+                      Clear
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCalcDelete}
+                      className="col-span-2"
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
-            {showCalculator && (
-              <div className="p-4 border rounded-md bg-white mt-2">
-                <div className="p-2 border rounded-md bg-gray-50 mb-3">
-                  {calculatorExpression || '0'}
+
+            {transactionType !== 'transfer' && (
+              <div className="space-y-2">
+                <Label htmlFor="category">Category *</Label>
+                <div className="flex gap-2 items-center">
+                  <div className="flex-1">
+                    <Select value={categoryId} onValueChange={handleCategoryChange}>
+                      <SelectTrigger
+                        id="category"
+                        aria-invalid={errors.categoryId ? true : undefined}
+                        aria-describedby={errors.categoryId ? 'category-error' : undefined}
+                      >
+                        <SelectValue placeholder="Select category" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {filteredCategories.map((category) => (
+                          <SelectItem key={category.id} value={category.id}>
+                            <div className="flex items-center gap-2">
+                              <CategoryIcon iconName={category.icon} />
+                              {category.name}
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <CategoryManager transactionType={transactionType} />
                 </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {['7', '8', '9', '/'].map((key) => (
-                    <Button
-                      key={key}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleCalcInput(key)}
-                    >
-                      {key}
-                    </Button>
-                  ))}
-                  {['4', '5', '6', '*'].map((key) => (
-                    <Button
-                      key={key}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleCalcInput(key)}
-                    >
-                      {key}
-                    </Button>
-                  ))}
-                  {['1', '2', '3', '-'].map((key) => (
-                    <Button
-                      key={key}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleCalcInput(key)}
-                    >
-                      {key}
-                    </Button>
-                  ))}
-                  {['0', '.', '+', '='].map((key) => (
-                    <Button
-                      key={key}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => key === '=' ? handleCalcCalculate() : handleCalcInput(key)}
-                    >
-                      {key}
-                    </Button>
-                  ))}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleCalcClear}
-                    className="col-span-2"
-                  >
-                    Clear
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleCalcDelete}
-                    className="col-span-2"
-                  >
-                    Delete
-                  </Button>
-                </div>
+                {errors.categoryId && (
+                  <p id="category-error" role="alert" className="text-sm text-destructive">
+                    {errors.categoryId}
+                  </p>
+                )}
               </div>
             )}
-          </div>
 
-          {transactionType !== 'transfer' && (
             <div className="space-y-2">
-              <Label htmlFor="category">Category</Label>
+              <Label htmlFor="account">{transactionType === 'transfer' ? 'From Account *' : 'Account *'}</Label>
+              <Select value={accountId} onValueChange={handleAccountChange}>
+                <SelectTrigger
+                  id="account"
+                  aria-invalid={errors.accountId ? true : undefined}
+                  aria-describedby={errors.accountId ? 'account-error' : undefined}
+                >
+                  <SelectValue placeholder="Select account" />
+                </SelectTrigger>
+                <SelectContent>
+                  {accounts.map((account) => (
+                    <SelectItem key={account.id} value={account.id}>
+                      {account.name} ({account.type})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {errors.accountId && (
+                <p id="account-error" role="alert" className="text-sm text-destructive">
+                  {errors.accountId}
+                </p>
+              )}
+            </div>
+
+            {transactionType === 'transfer' && (
+              <div className="space-y-2">
+                <Label htmlFor="toAccount">To Account *</Label>
+                <Select
+                  value={toAccountId}
+                  onValueChange={(value) => {
+                    setToAccountId(value);
+                    clearError('toAccountId');
+                  }}
+                >
+                  <SelectTrigger
+                    id="toAccount"
+                    aria-invalid={errors.toAccountId ? true : undefined}
+                    aria-describedby={errors.toAccountId ? 'toAccount-error' : undefined}
+                  >
+                    <SelectValue placeholder="Select destination account" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {accounts
+                      .filter(account => account.id !== accountId)
+                      .map((account) => (
+                        <SelectItem key={account.id} value={account.id}>
+                          {account.name} ({account.type})
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+                {errors.toAccountId && (
+                  <p id="toAccount-error" role="alert" className="text-sm text-destructive">
+                    {errors.toAccountId}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Label htmlFor="member">Member *</Label>
               <div className="flex gap-2 items-center">
                 <div className="flex-1">
-                  <Select value={categoryId} onValueChange={setCategoryId}>
-                    <SelectTrigger id="category">
-                      <SelectValue placeholder="Select category" />
+                  <Select
+                    value={memberId}
+                    onValueChange={(value) => {
+                      setMemberId(value);
+                      clearError('memberId');
+                    }}
+                  >
+                    <SelectTrigger
+                      id="member"
+                      aria-invalid={errors.memberId ? true : undefined}
+                      aria-describedby={errors.memberId ? 'member-error' : undefined}
+                    >
+                      <SelectValue placeholder="Select member" />
                     </SelectTrigger>
                     <SelectContent>
-                      {filteredCategories.map((category) => (
-                        <SelectItem key={category.id} value={category.id}>
-                          <div className="flex items-center gap-2">
-                            <CategoryIcon iconName={category.icon} />
-                            {category.name}
-                          </div>
+                      {members.map((member) => (
+                        <SelectItem key={member.id} value={member.id}>
+                          {member.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
-                <CategoryManager transactionType={transactionType} />
+                <AddMemberDialog />
               </div>
+              {errors.memberId && (
+                <p id="member-error" role="alert" className="text-sm text-destructive">
+                  {errors.memberId}
+                </p>
+              )}
             </div>
-          )}
 
-          <div className="space-y-2">
-            <Label htmlFor="account">{transactionType === 'transfer' ? 'From Account' : 'Account'}</Label>
-            <Select value={accountId} onValueChange={setAccountId}>
-              <SelectTrigger id="account">
-                <SelectValue placeholder="Select account" />
-              </SelectTrigger>
-              <SelectContent>
-                {accounts.map((account) => (
-                  <SelectItem key={account.id} value={account.id}>
-                    {account.name} ({account.type})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {transactionType === 'transfer' && (
             <div className="space-y-2">
-              <Label htmlFor="toAccount">To Account</Label>
-              <Select value={toAccountId} onValueChange={setToAccountId}>
-                <SelectTrigger id="toAccount">
-                  <SelectValue placeholder="Select destination account" />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts
-                    .filter(account => account.id !== accountId)
-                    .map((account) => (
-                      <SelectItem key={account.id} value={account.id}>
-                        {account.name} ({account.type})
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
+              <Label htmlFor="date">Date</Label>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    id="date"
+                    variant={"outline"}
+                    className="w-full justify-start text-left font-normal"
+                  >
+                    <CalendarIcon className="mr-2 h-4 w-4" />
+                    {date ? format(date, "eeee, dd MMMM yyyy", { locale: id }) : <span>Pick a date</span>}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={date}
+                    onSelect={(newDate) => newDate && setDate(newDate)}
+                    initialFocus
+                    locale={id}
+                    className="p-3 pointer-events-auto"
+                  />
+                </PopoverContent>
+              </Popover>
             </div>
-          )}
 
-          <div className="space-y-2">
-            <Label htmlFor="member">Member</Label>
-            <div className="flex gap-2 items-center">
-              <div className="flex-1">
-                <Select value={memberId} onValueChange={setMemberId}>
-                  <SelectTrigger id="member">
-                    <SelectValue placeholder="Select member" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {members.map((member) => (
-                      <SelectItem key={member.id} value={member.id}>
-                        {member.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <AddMemberDialog />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="date">Date</Label>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  id="date"
-                  variant={"outline"}
-                  className="w-full justify-start text-left font-normal"
-                >
-                  <CalendarIcon className="mr-2 h-4 w-4" />
-                  {date ? format(date, "eeee, dd MMMM yyyy", { locale: id }) : <span>Pick a date</span>}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="start">
-                <Calendar
-                  mode="single"
-                  selected={date}
-                  onSelect={(newDate) => newDate && setDate(newDate)}
-                  initialFocus
-                  locale={id}
-                  className="p-3 pointer-events-auto"
-                />
-              </PopoverContent>
-            </Popover>
-          </div>
-
-          <TravelLinkSuggestion
-            userId={user?.id}
-            date={dateKey}
-            enabled={transactionType === 'expense'}
-            selection={tripLink}
-            onSelectionChange={setTripLink}
-          />
-
-          <div className="space-y-2">
-            <Label htmlFor="description">Description</Label>
-            <Input
-              id="description"
-              name="description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Description"
+            <TravelLinkSuggestion
+              userId={user?.id}
+              date={dateKey}
+              enabled={transactionType === 'expense'}
+              selection={tripLink}
+              onSelectionChange={setTripLink}
             />
-          </div>
 
-          <Button 
-            type="submit" 
-            className={cn(
-              transactionType === 'income' ? 'bg-income hover:bg-income/90' : 
-              transactionType === 'expense' ? 'bg-expense hover:bg-expense/90' :
-              'bg-gray-800 hover:bg-gray-700'
-            )}
-          >
-            Add {transactionType === 'income' ? 'Income' : transactionType === 'expense' ? 'Expense' : 'Transfer'}
-          </Button>
+            <div className="space-y-2">
+              <Label htmlFor="description">Description</Label>
+              <Input
+                id="description"
+                name="description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Description"
+              />
+            </div>
+
+            <Button
+              type="submit"
+              disabled={isSubmitting}
+              aria-busy={isSubmitting}
+              className={cn(
+                transactionType === 'income' ? 'bg-income hover:bg-income/90' :
+                transactionType === 'expense' ? 'bg-expense hover:bg-expense/90' :
+                'bg-gray-800 hover:bg-gray-700'
+              )}
+            >
+              {isSubmitting ? (
+                <span className="flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Saving...
+                </span>
+              ) : (
+                `Add ${transactionType === 'income' ? 'Income' : transactionType === 'expense' ? 'Expense' : 'Transfer'}`
+              )}
+            </Button>
+          </fieldset>
         </form>
       </CardContent>
     </Card>

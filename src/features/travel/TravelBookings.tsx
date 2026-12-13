@@ -558,7 +558,7 @@ const BookingPaymentDialog = ({ booking, trip, paidAmount, ownedBookIds, onClose
     }
     setSaving(true);
     setErrorMessage('');
-    const transactionId = await addTransaction({
+    const result = await addTransaction({
       amount: numericAmount,
       type: 'expense',
       categoryId,
@@ -567,10 +567,11 @@ const BookingPaymentDialog = ({ booking, trip, paidAmount, ownedBookIds, onClose
       date,
       description,
     });
-    if (!transactionId) {
+    if ('error' in result) {
       setSaving(false);
-      return setErrorMessage('The expense could not be saved. No booking link was created.');
+      return setErrorMessage(result.error || 'The expense could not be saved. No booking link was created.');
     }
+    const transactionId = result.id;
     try {
       await onLinkExpense({
         transaction_id: transactionId,

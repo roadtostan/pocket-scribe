@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { useFinance, TransactionType, TransferTransactionType } from '@/context/FinanceContext';
+import { useFinance, TransactionType, TransferTransactionType, type SaveTransactionResult } from '@/context/FinanceContext';
 import { cn } from '@/lib/utils';
 import { formatCurrency } from '@/lib/formatCurrency';
 import CategoryIcon from './CategoryIcon';
@@ -22,7 +22,7 @@ import {
 
 interface TransactionItemProps {
   transaction: TransactionType | TransferTransactionType;
-  onDelete?: (id: string) => void;
+  onDelete?: (id: string) => Promise<SaveTransactionResult>;
 }
 
 const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
@@ -30,6 +30,25 @@ const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
   const location = useLocation();
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleDelete = async (event: React.MouseEvent) => {
+    event.preventDefault();
+    if (!onDelete || isDeleting) return;
+
+    setIsDeleting(true);
+    try {
+      const result = await onDelete(transaction.id);
+      if ('error' in result) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success('Transaction deleted');
+      setDeleteOpen(false);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
   
   const isFilteredView = location.pathname.includes('/filtered-transactions');
   const filterType = isFilteredView 
@@ -140,10 +159,11 @@ const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction
-                onClick={() => { onDelete!(transaction.id); toast.success('Transaction deleted'); }}
+                onClick={handleDelete}
+                disabled={isDeleting}
                 className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >
-                Delete
+                {isDeleting ? 'Deleting...' : 'Delete'}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -235,10 +255,11 @@ const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => { onDelete!(transaction.id); toast.success('Transaction deleted'); }}
+              onClick={handleDelete}
+              disabled={isDeleting}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              Delete
+              {isDeleting ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
