@@ -21,6 +21,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RupiahInput } from '@/components/RupiahInput';
+import { groupRupiahDigits } from '@/lib/formatRupiahInput';
 import {
   Select,
   SelectContent,
@@ -705,10 +707,10 @@ const BookingFormDialog = ({ open, onOpenChange, trip, items, draft, setDraft, s
         </div>
         <div className="space-y-2"><Label htmlFor="booking-supplier">Supplier</Label><Input id="booking-supplier" value={draft.supplier} onChange={(event) => setDraft({ ...draft, supplier: event.target.value })} /></div>
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-2"><Label htmlFor="booking-total">Total price (IDR)</Label><Input id="booking-total" type="number" min="0" step="1" inputMode="numeric" value={draft.total_price} onChange={(event) => setDraft({ ...draft, total_price: Number(event.target.value) })} required /></div>
+          <div className="space-y-2"><Label htmlFor="booking-total">Total price (IDR)</Label><RupiahInput id="booking-total" value={draft.total_price} onValueChange={(next) => setDraft({ ...draft, total_price: next ?? 0 })} required /></div>
           <div className="space-y-2"><Label>Payment plan</Label><Select value={draft.payment_arrangement} onValueChange={(value: 'full' | 'split') => setDraft({ ...draft, payment_arrangement: value, expected_deposit_amount: value === 'full' ? null : draft.expected_deposit_amount })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="full">Full payment</SelectItem><SelectItem value="split">Deposit + balance</SelectItem></SelectContent></Select></div>
         </div>
-        {draft.payment_arrangement === 'split' && <div className="space-y-2"><Label htmlFor="booking-deposit">Expected deposit (IDR)</Label><Input id="booking-deposit" type="number" min="0" max={draft.total_price} step="1" inputMode="numeric" value={draft.expected_deposit_amount ?? ''} onChange={(event) => setDraft({ ...draft, expected_deposit_amount: event.target.value === '' ? null : Number(event.target.value) })} /></div>}
+        {draft.payment_arrangement === 'split' && <div className="space-y-2"><Label htmlFor="booking-deposit">Expected deposit (IDR)</Label><RupiahInput id="booking-deposit" value={draft.expected_deposit_amount} onValueChange={(next) => setDraft({ ...draft, expected_deposit_amount: next })} /></div>}
         <div className="space-y-2">
           <Label htmlFor="booking-reference">Booking reference (optional)</Label>
           <Input id="booking-reference" value={draft.reference_number} onChange={(event) => setDraft({ ...draft, reference_number: event.target.value })} placeholder="PNR, reservation, or order number" />
@@ -783,7 +785,7 @@ const LinkExpenseDialog = ({ open, onOpenChange, userId, items, days, expenses, 
       .filter((group) => group.items.length > 0);
   }, [days, items]);
   const filtered = useMemo(() => available.filter((expense) => {
-    const searchText = `${expense.description} ${expense.category_name} ${expense.amount}`.toLowerCase();
+    const searchText = `${expense.description} ${expense.category_name} ${expense.amount} ${groupRupiahDigits(expense.amount)}`.toLowerCase();
     return (!query || searchText.includes(query.toLowerCase()))
       && (!startDate || expense.date >= startDate)
       && (!endDate || expense.date <= endDate)
@@ -829,8 +831,8 @@ const LinkExpenseDialog = ({ open, onOpenChange, userId, items, days, expenses, 
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="expense-search">Description, category, or amount</Label><Input id="expense-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search expenses" /></div>
             <div className="space-y-2"><Label htmlFor="expense-from">From date</Label><Input id="expense-from" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></div>
             <div className="space-y-2"><Label htmlFor="expense-to">To date</Label><Input id="expense-to" type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></div>
-            <div className="space-y-2"><Label htmlFor="expense-min">Minimum amount</Label><Input id="expense-min" type="number" min="0" value={minimum} onChange={(event) => setMinimum(event.target.value)} /></div>
-            <div className="space-y-2"><Label htmlFor="expense-max">Maximum amount</Label><Input id="expense-max" type="number" min="0" value={maximum} onChange={(event) => setMaximum(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="expense-min">Minimum amount</Label><RupiahInput id="expense-min" value={minimum} onValueChange={(next) => setMinimum(next === null ? '' : String(next))} /></div>
+            <div className="space-y-2"><Label htmlFor="expense-max">Maximum amount</Label><RupiahInput id="expense-max" value={maximum} onValueChange={(next) => setMaximum(next === null ? '' : String(next))} /></div>
             <div className="space-y-2 sm:col-span-2"><Label>Category</Label><Select value={categoryId} onValueChange={setCategoryId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{categoryOptions.map(([id, name]) => <SelectItem key={id} value={id}>{name}</SelectItem>)}</SelectContent></Select></div>
           </div>
           <div className="max-h-60 divide-y overflow-y-auto rounded-md border">
@@ -974,7 +976,7 @@ const BookingPaymentDialog = ({ booking, trip, paidAmount, ownedBookIds, onClose
           <div className="space-y-4">
             {!currentBookOwned && <p className="rounded-sm bg-muted p-3 text-sm text-muted-foreground">The selected finance book is not owned by this account. Choose one of your own books before recording a travel payment.</p>}
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2"><Label htmlFor="payment-amount">Amount (IDR)</Label><Input id="payment-amount" type="number" min="1" step="1" value={amount} onChange={(event) => setAmount(event.target.value)} /></div>
+              <div className="space-y-2"><Label htmlFor="payment-amount">Amount (IDR)</Label><RupiahInput id="payment-amount" value={amount} onValueChange={(next) => setAmount(next === null ? '' : String(next))} /></div>
               <div className="space-y-2"><Label htmlFor="payment-date">Date</Label><Input id="payment-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} /></div>
             </div>
             {booking.payment_arrangement === 'split' && <div className="space-y-2"><Label>Payment stage</Label><Select value={stage} onValueChange={(value: 'direct' | 'deposit' | 'balance') => setStage(value)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="deposit">Deposit</SelectItem><SelectItem value="balance">Remaining balance</SelectItem><SelectItem value="direct">Other payment</SelectItem></SelectContent></Select></div>}

@@ -1,26 +1,21 @@
 
 import React from 'react';
 import { useFinance } from '@/context/FinanceContext';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus } from "lucide-react";
+import { Loader2, Plus } from "lucide-react";
 import { toast } from 'sonner';
-import CategoryIcon from './CategoryIcon';
+import CategoryIconPicker from './CategoryIconPicker';
 import { cn } from '@/lib/utils';
-
-// Extended list of icons including both static and dynamic ones
-const ICONS = [
-  'utensils', 'car', 'shopping-cart', 'home', 'smile', 'wifi',
-  'gift', 'heart', 'shirt', 'activity', 'landmark', 'folder',
-  'briefcase', 'trending-up', 'award', 'flower',
-  // Additional icons from lucide
-  'book', 'camera', 'coffee', 'dollar-sign', 'droplet', 'film',
-  'globe', 'headphones', 'map', 'music', 'package', 'phone',
-  'settings', 'shopping-bag', 'tag', 'tv', 'user', 'zap'
-];
 
 interface AddCategoryDialogProps {
   transactionType?: 'income' | 'expense' | 'transfer';
@@ -28,46 +23,112 @@ interface AddCategoryDialogProps {
   buttonVariant?: 'outline' | 'default' | 'secondary' | 'ghost';
   buttonSize?: 'sm' | 'default';
   fullWidth?: boolean;
+  onCreated?: (id: string) => void;
+  /** Render only the form, e.g. inside the Manage Categories dialog. */
+  inline?: boolean;
 }
 
-const AddCategoryDialog: React.FC<AddCategoryDialogProps> = ({ 
+const AddCategoryDialog: React.FC<AddCategoryDialogProps> = ({
   transactionType = 'expense',
   buttonLabel = 'Add',
   buttonVariant = 'outline',
   buttonSize = 'sm',
-  fullWidth = false
+  fullWidth = false,
+  onCreated,
+  inline = false,
 }) => {
   const [name, setName] = React.useState('');
   const [selectedIcon, setSelectedIcon] = React.useState('');
   const [open, setOpen] = React.useState(false);
+  const [isSaving, setIsSaving] = React.useState(false);
   const { addCategory } = useFinance();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const resetForm = React.useCallback(() => {
+    setName('');
+    setSelectedIcon('');
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) resetForm();
+  }, [open, resetForm]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!name || !selectedIcon) {
+
+    const trimmedName = name.trim();
+    if (!trimmedName || !selectedIcon) {
       toast.error('Please fill all required fields');
       return;
     }
-    
-    addCategory({
-      name,
-      icon: selectedIcon,
-      type: transactionType === 'income' ? 'income' : 'expense'
-    });
-    
-    setName('');
-    setSelectedIcon('');
-    setOpen(false);
-    
-    toast.success('Category added successfully');
+
+    setIsSaving(true);
+    try {
+      const newId = await addCategory({
+        name: trimmedName,
+        icon: selectedIcon,
+        type: transactionType === 'income' ? 'income' : 'expense'
+      });
+
+      if (!newId) {
+        toast.error('Could not add the category. Please try again.');
+        return;
+      }
+
+      onCreated?.(newId);
+      resetForm();
+      if (!inline) setOpen(false);
+      toast.success('Category added successfully');
+    } finally {
+      setIsSaving(false);
+    }
   };
+
+  const form = (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor={inline ? 'inline-category-name' : 'category-name'}>Category Name</Label>
+        <Input
+          id={inline ? 'inline-category-name' : 'category-name'}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Enter category name"
+          maxLength={60}
+          disabled={isSaving}
+        />
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor={inline ? 'inline-category-icon' : 'category-icon'}>Icon</Label>
+        <CategoryIconPicker
+          id={inline ? 'inline-category-icon' : 'category-icon'}
+          value={selectedIcon}
+          onChange={setSelectedIcon}
+          disabled={isSaving}
+        />
+      </div>
+
+      <Button type="submit" className="w-full" disabled={isSaving}>
+        {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+        Add Category
+      </Button>
+    </form>
+  );
+
+  if (inline) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm font-medium">Add New Category</p>
+        {form}
+      </div>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button 
-          variant={buttonVariant} 
+        <Button
+          type="button"
+          variant={buttonVariant}
           size={buttonSize}
           className={cn(fullWidth && "w-full")}
         >
@@ -78,39 +139,11 @@ const AddCategoryDialog: React.FC<AddCategoryDialogProps> = ({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Add New Category</DialogTitle>
+          <DialogDescription>
+            Add a {transactionType === 'income' ? 'income' : 'expense'} category and choose its icon.
+          </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="name">Category Name</Label>
-            <Input
-              id="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Enter category name"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="icon">Icon</Label>
-            <Select value={selectedIcon} onValueChange={setSelectedIcon}>
-              <SelectTrigger id="icon">
-                <SelectValue placeholder="Select an icon" />
-              </SelectTrigger>
-              <SelectContent className="max-h-[300px]">
-                <div className="grid grid-cols-4 gap-2 p-2">
-                  {ICONS.map((iconName) => (
-                    <SelectItem key={iconName} value={iconName} className="flex flex-col items-center justify-center p-2 hover:bg-gray-100 rounded cursor-pointer">
-                      <CategoryIcon iconName={iconName} size={24} />
-                      <span className="text-xs mt-1 text-center overflow-hidden text-ellipsis w-full">
-                        {iconName}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </div>
-              </SelectContent>
-            </Select>
-          </div>
-          <Button type="submit" className="w-full">Add Category</Button>
-        </form>
+        {form}
       </DialogContent>
     </Dialog>
   );

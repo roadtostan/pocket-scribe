@@ -22,7 +22,11 @@ import { formatCurrency } from '@/lib/formatCurrency';
 import { Plus, PenLine } from 'lucide-react';
 import { toast } from 'sonner';
 
-const AccountsList = () => {
+interface AccountsListProps {
+  onAccountCreated?: (id: string) => void;
+}
+
+const AccountsList = ({ onAccountCreated }: AccountsListProps = {}) => {
   const { accounts, addAccount, updateAccount } = useFinance();
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
@@ -57,7 +61,7 @@ const AccountsList = () => {
     .filter(account => account.type === 'Debt')
     .reduce((sum, account) => sum + Math.abs(account.balance), 0);
 
-  const handleAddAccount = () => {
+  const handleAddAccount = async () => {
     if (!newAccountName.trim()) {
       toast.error('Account name is required');
       return;
@@ -73,8 +77,13 @@ const AccountsList = () => {
       ? -parsedBalance 
       : parsedBalance;
     
-    addAccount(newAccountName, newAccountType, finalBalance);
-    
+    const newId = await addAccount(newAccountName, newAccountType, finalBalance);
+    if (!newId) {
+      toast.error('Could not add the account. Please try again.');
+      return;
+    }
+
+    onAccountCreated?.(newId);
     setNewAccountName('');
     setNewAccountType('Cash');
     setNewAccountBalance('');

@@ -7,6 +7,8 @@ import { useFinance } from '@/context/FinanceContext';
 import { cn } from '@/lib/utils';
 import { formatCurrency } from '@/lib/formatCurrency';
 import { useNavigate } from 'react-router-dom';
+import { PlusCircle } from 'lucide-react';
+import { buildTransactionPath } from '@/lib/transactionDeepLink';
 
 const CalendarView = () => {
   const { transactions, selectedDate } = useFinance();
@@ -77,18 +79,33 @@ const CalendarView = () => {
             const hasTransactions = getDayTransactions(day).length > 0;
             
             return (
-              <div key={day.toISOString()} className="flex flex-col items-center">
+              <div key={day.toISOString()} className="relative flex flex-col items-center">
                 <button
-                  onClick={() => hasTransactions && navigate(`/transactions/${format(day, 'yyyy-MM-dd')}`)}
+                  onClick={() => {
+                    if (hasTransactions) navigate(`/transactions/${format(day, 'yyyy-MM-dd')}`);
+                    else navigate(buildTransactionPath({ type: 'expense', date: format(day, 'yyyy-MM-dd') }));
+                  }}
                   className={cn(
                     "aspect-square w-full rounded-lg transition-colors",
                     getBackgroundColor(total),
-                    hasTransactions ? 'hover:opacity-75 cursor-pointer' : 'cursor-default'
+                    'cursor-pointer hover:opacity-75'
                   )}
+                  aria-label={hasTransactions
+                    ? `View transactions on ${format(day, 'd MMMM yyyy')}`
+                    : `Add expense on ${format(day, 'd MMMM yyyy')}`}
                 >
                   <div className="text-sm font-medium p-2">
                     {format(day, 'd')}
                   </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate(buildTransactionPath({ type: 'expense', date: format(day, 'yyyy-MM-dd') }))}
+                  aria-label={`Add transaction on ${format(day, 'd MMMM yyyy')}`}
+                  title="Add transaction"
+                  className="absolute right-0.5 top-0.5 rounded-full bg-background/80 p-0.5 text-muted-foreground transition-colors hover:text-primary"
+                >
+                  <PlusCircle className="h-3.5 w-3.5" />
                 </button>
 
                 {/* Total di luar button, tanpa padding */}

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RupiahInput } from '@/components/RupiahInput';
 import { validateTripFields } from './travelUtils';
 import type { Trip, TripDestination, TripDestinationDraft, TripSaveValues } from './types';
 
@@ -211,7 +212,7 @@ const TripFormDialog = ({ open, trip, destinations, onOpenChange, onSave }: Trip
 
           <div className="space-y-2">
             <Label htmlFor="trip-budget">Budget (IDR, optional)</Label>
-            <Input id="trip-budget" type="number" min="0" step="1" inputMode="numeric" value={budget} onChange={(event) => setBudget(event.target.value)} />
+            <RupiahInput id="trip-budget" value={budget} onValueChange={(next) => setBudget(next === null ? '' : String(next))} />
           </div>
           <div className="space-y-2">
             <Label htmlFor="trip-description">Notes</Label>

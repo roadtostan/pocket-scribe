@@ -8,19 +8,29 @@ import { Input } from "@/components/ui/input";
 import { Plus } from "lucide-react";
 import { toast } from 'sonner';
 
-const AddMemberDialog = () => {
+interface AddMemberDialogProps {
+  onCreated?: (id: string) => void;
+}
+
+const AddMemberDialog = ({ onCreated }: AddMemberDialogProps) => {
   const [name, setName] = React.useState('');
   const [open, setOpen] = React.useState(false);
   const { addMember } = useFinance();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name) {
       toast.error('Please enter a name');
       return;
     }
 
-    addMember({ name });
+    const newId = await addMember({ name });
+    if (!newId) {
+      toast.error('Could not add the member. Please try again.');
+      return;
+    }
+
+    onCreated?.(newId);
     toast.success('Member added successfully');
     setName('');
     setOpen(false);
@@ -29,7 +39,7 @@ const AddMemberDialog = () => {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button type="button" variant="outline" size="sm">
           <Plus className="mr-2 h-4 w-4" />
           Add
         </Button>

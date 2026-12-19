@@ -16,7 +16,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import { id } from "date-fns/locale";
 import { CalendarIcon, ArrowLeftRight, ArrowDownLeft, ArrowUpRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -29,33 +29,58 @@ import CategoryManager from './CategoryManager';
 import TravelLinkSuggestion, { type TripLinkSelection } from '@/features/travel/TravelLinkSuggestion';
 import { linkTransactionToTrip } from '@/features/travel/travelService';
 import { loadLastUsedDefaults, saveLastUsedDefaults } from '@/lib/transactionFormDefaults';
+import { evaluateArithmeticExpression } from '@/lib/safeCalculator';
+import type { TransactionInitialValues } from '@/lib/transactionDeepLink';
 
 type TransactionMode = 'income' | 'expense' | 'transfer';
+
+interface TransactionFormProps {
+  initialValues?: TransactionInitialValues;
+}
+
+const formatWithDots = (value: string): string => {
+  const parts = value.split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return parts.length > 1 ? parts[0] + ',' + parts[1] : parts[0];
+};
 
 type FormErrors = Partial<Record<
   'amount' | 'categoryId' | 'accountId' | 'toAccountId' | 'memberId',
   string
 >>;
 
-const TransactionForm = () => {
-  const { categories, members, accounts, currentBook, addTransaction, addTransferTransaction, user } = useFinance();
-  const [transactionType, setTransactionType] = useState<TransactionMode>('expense');
-  const [date, setDate] = useState<Date>(new Date());
-  const [amount, setAmount] = useState<string>('');
-  const [displayAmount, setDisplayAmount] = useState<string>('');
+const TransactionForm = ({ initialValues }: TransactionFormProps) => {
+  const {
+    categories,
+    members,
+    accounts,
+    transactions,
+    currentBook,
+    addTransaction,
+    addTransferTransaction,
+    deleteTransaction,
+    user,
+  } = useFinance();
+
+  const initialDate = initialValues?.date ? parseISO(initialValues.date) : new Date();
+  const [transactionType, setTransactionType] = useState<TransactionMode>(initialValues?.type ?? 'expense');
+  const [date, setDate] = useState<Date>(Number.isNaN(initialDate.getTime()) ? new Date() : initialDate);
+  const [amount, setAmount] = useState<string>(initialValues?.amount ?? '');
+  const [displayAmount, setDisplayAmount] = useState<string>(initialValues?.amount ? formatWithDots(initialValues.amount) : '');
   const [categoryByType, setCategoryByType] = useState<Record<'expense' | 'income', string>>({
-    expense: '',
-    income: '',
+    expense: initialValues?.type === 'expense' ? initialValues.categoryId ?? '' : '',
+    income: initialValues?.type === 'income' ? initialValues.categoryId ?? '' : '',
   });
-  const [accountId, setAccountId] = useState<string>('');
-  const [toAccountId, setToAccountId] = useState<string>('');
-  const [memberId, setMemberId] = useState<string>('');
-  const [description, setDescription] = useState<string>('');
+  const [accountId, setAccountId] = useState<string>(initialValues?.accountId ?? '');
+  const [toAccountId, setToAccountId] = useState<string>(initialValues?.toAccountId ?? '');
+  const [memberId, setMemberId] = useState<string>(initialValues?.memberId ?? '');
+  const [description, setDescription] = useState<string>(initialValues?.description ?? '');
   const [calculatorExpression, setCalculatorExpression] = useState<string>('');
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
   const [tripLink, setTripLink] = useState<TripLinkSelection | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitInFlight = useRef(false);
+  const undoInFlight = useRef(false);
   const [errors, setErrors] = useState<FormErrors>({});
   const dateKey = format(date, 'yyyy-MM-dd');
 
@@ -69,6 +94,15 @@ const TransactionForm = () => {
       return cat.type === 'expense' || cat.type === 'both';
     }).sort((a, b) => a.sortOrder - b.sortOrder);
   }, [categories, transactionType]);
+
+  const descriptionSuggestions = useMemo(() => {
+    const values = new Set<string>();
+    for (const transaction of transactions) {
+      const value = transaction.description?.trim();
+      if (value) values.add(value);
+    }
+    return Array.from(values).slice(0, 100);
+  }, [transactions]);
 
   const clearError = (field: keyof FormErrors) => {
     setErrors(prev => {
@@ -110,7 +144,26 @@ const TransactionForm = () => {
       }
       return members.length === 1 ? members[0].id : '';
     });
-  }, [accounts, members, currentBook?.id]);
+
+    if (transactionType === 'transfer') return;
+
+    const categoryKey = transactionType;
+    setCategoryByType(prev => {
+      const current = prev[categoryKey];
+      if (current && filteredCategories.some(category => category.id === current)) {
+        return prev;
+      }
+
+      const savedId = saved.categoryIds?.[categoryKey];
+      if (savedId && filteredCategories.some(category => category.id === savedId)) {
+        return { ...prev, [categoryKey]: savedId };
+      }
+
+      return filteredCategories.length === 1
+        ? { ...prev, [categoryKey]: filteredCategories[0].id }
+        : prev;
+    });
+  }, [accounts, members, filteredCategories, transactionType, currentBook?.id]);
 
   const validateForm = (): FormErrors => {
     const nextErrors: FormErrors = {};
@@ -153,13 +206,49 @@ const TransactionForm = () => {
     setDescription('');
     setShowCalculator(false);
     setCalculatorExpression('');
-    if (transactionType !== 'transfer') {
-      const activeType = transactionType;
-      setCategoryByType(prev => ({ ...prev, [activeType]: '' }));
-    }
     setToAccountId('');
     setTripLink(null);
     setErrors({});
+  };
+
+  const persistLastUsedDefaults = () => {
+    if (transactionType === 'transfer') {
+      saveLastUsedDefaults(currentBook.id, { accountId, memberId });
+      return;
+    }
+    saveLastUsedDefaults(currentBook.id, {
+      accountId,
+      memberId,
+      categoryIds: { [transactionType]: categoryId },
+    });
+  };
+
+  const handleUndo = async (id: string) => {
+    if (undoInFlight.current) return;
+    undoInFlight.current = true;
+    try {
+      const result = await deleteTransaction(id);
+      if ('error' in result) {
+        toast.error(result.error);
+      } else {
+        toast.success('Transaction removed');
+      }
+    } finally {
+      undoInFlight.current = false;
+    }
+  };
+
+  const showSavedToast = (
+    message: string,
+    id: string,
+    variant: 'success' | 'warning' = 'success',
+  ) => {
+    toast[variant](message, {
+      action: {
+        label: 'Undo',
+        onClick: () => void handleUndo(id),
+      },
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -194,9 +283,9 @@ const TransactionForm = () => {
           return;
         }
 
-        saveLastUsedDefaults(currentBook.id, { accountId, memberId });
+        persistLastUsedDefaults();
         resetAfterSuccess();
-        toast.success('Transfer added successfully');
+        showSavedToast('Transfer added successfully', result.id);
         return;
       }
 
@@ -231,13 +320,17 @@ const TransactionForm = () => {
         }
       }
 
-      saveLastUsedDefaults(currentBook.id, { accountId, memberId });
+      persistLastUsedDefaults();
       resetAfterSuccess();
 
       if (tripLinkFailed) {
-        toast.warning('Expense saved, but it could not be linked to the trip. You can link it later from the trip.');
+        showSavedToast(
+          'Expense saved, but it could not be linked to the trip. You can link it later from the trip.',
+          result.id,
+          'warning',
+        );
       } else {
-        toast.success(`${transactionType === 'income' ? 'Income' : 'Expense'} added successfully`);
+        showSavedToast(`${transactionType === 'income' ? 'Income' : 'Expense'} added successfully`, result.id);
       }
     } catch (error) {
       toast.error('Could not save the transaction. Please try again.');
@@ -245,12 +338,6 @@ const TransactionForm = () => {
       submitInFlight.current = false;
       setIsSubmitting(false);
     }
-  };
-
-  const formatWithDots = (value: string): string => {
-    const parts = value.split('.');
-    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-    return parts.length > 1 ? parts[0] + ',' + parts[1] : parts[0];
   };
 
   const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -291,7 +378,7 @@ const TransactionForm = () => {
 
   const handleCalcCalculate = () => {
     try {
-      const result = eval(calculatorExpression);
+      const result = evaluateArithmeticExpression(calculatorExpression);
       const resultStr = Math.round(result).toString();
       setAmount(resultStr);
       setDisplayAmount(formatWithDots(resultStr));
@@ -299,7 +386,7 @@ const TransactionForm = () => {
       setShowCalculator(false);
       clearError('amount');
     } catch (error) {
-      toast.error('Invalid expression');
+      toast.error(error instanceof Error ? error.message : 'Invalid expression');
     }
   };
 
@@ -472,7 +559,17 @@ const TransactionForm = () => {
                       </SelectContent>
                     </Select>
                   </div>
-                  <CategoryManager transactionType={transactionType} />
+                  <CategoryManager
+                    transactionType={transactionType}
+                    onCategoryCreated={(newId) => handleCategoryChange(newId)}
+                    onCategoryDeleted={(id) => {
+                      if (transactionType === 'transfer') return;
+                      const key = transactionType;
+                      setCategoryByType(prev =>
+                        prev[key] === id ? { ...prev, [key]: '' } : prev,
+                      );
+                    }}
+                  />
                 </div>
                 {errors.categoryId && (
                   <p id="category-error" role="alert" className="text-sm text-destructive">
@@ -569,7 +666,7 @@ const TransactionForm = () => {
                     </SelectContent>
                   </Select>
                 </div>
-                <AddMemberDialog />
+                <AddMemberDialog onCreated={setMemberId} />
               </div>
               {errors.memberId && (
                 <p id="member-error" role="alert" className="text-sm text-destructive">
@@ -583,6 +680,7 @@ const TransactionForm = () => {
               <Popover>
                 <PopoverTrigger asChild>
                   <Button
+                    type="button"
                     id="date"
                     variant={"outline"}
                     className="w-full justify-start text-left font-normal"
@@ -610,6 +708,10 @@ const TransactionForm = () => {
               enabled={transactionType === 'expense'}
               selection={tripLink}
               onSelectionChange={setTripLink}
+              initialSelection={initialValues?.tripId ? {
+                tripId: initialValues.tripId,
+                itemId: initialValues.tripItemId ?? null,
+              } : undefined}
             />
 
             <div className="space-y-2">
@@ -617,31 +719,41 @@ const TransactionForm = () => {
               <Input
                 id="description"
                 name="description"
+                list="transaction-descriptions"
+                autoComplete="off"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Description"
               />
+              <datalist id="transaction-descriptions">
+                {descriptionSuggestions.map((suggestion) => (
+                  <option key={suggestion} value={suggestion} />
+                ))}
+              </datalist>
             </div>
 
-            <Button
-              type="submit"
-              disabled={isSubmitting}
-              aria-busy={isSubmitting}
-              className={cn(
-                transactionType === 'income' ? 'bg-income hover:bg-income/90' :
-                transactionType === 'expense' ? 'bg-expense hover:bg-expense/90' :
-                'bg-gray-800 hover:bg-gray-700'
-              )}
-            >
-              {isSubmitting ? (
-                <span className="flex items-center gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Saving...
-                </span>
-              ) : (
-                `Add ${transactionType === 'income' ? 'Income' : transactionType === 'expense' ? 'Expense' : 'Transfer'}`
-              )}
-            </Button>
+            <div className="sticky bottom-0 z-10 -mx-6 mt-4 border-t bg-background/95 px-6 py-4 backdrop-blur">
+              <Button
+                type="submit"
+                disabled={isSubmitting}
+                aria-busy={isSubmitting}
+                className={cn(
+                  'w-full',
+                  transactionType === 'income' ? 'bg-income hover:bg-income/90' :
+                  transactionType === 'expense' ? 'bg-expense hover:bg-expense/90' :
+                  'bg-gray-800 hover:bg-gray-700'
+                )}
+              >
+                {isSubmitting ? (
+                  <span className="flex items-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving...
+                  </span>
+                ) : (
+                  `Add ${transactionType === 'income' ? 'Income' : transactionType === 'expense' ? 'Expense' : 'Transfer'}`
+                )}
+              </Button>
+            </div>
           </fieldset>
         </form>
       </CardContent>

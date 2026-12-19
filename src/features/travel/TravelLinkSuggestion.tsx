@@ -24,6 +24,8 @@ interface TravelLinkSuggestionProps {
   enabled: boolean;
   selection: TripLinkSelection | null;
   onSelectionChange: (selection: TripLinkSelection | null) => void;
+  /** Pre-selected trip from a duplicate/deep link; applied once on mount. */
+  initialSelection?: TripLinkSelection | null;
 }
 
 const TravelLinkSuggestion = ({
@@ -32,6 +34,7 @@ const TravelLinkSuggestion = ({
   enabled,
   selection,
   onSelectionChange,
+  initialSelection,
 }: TravelLinkSuggestionProps) => {
   const [trips, setTrips] = useState<SuggestedTrip[]>([]);
   const [loading, setLoading] = useState(false);
@@ -39,13 +42,21 @@ const TravelLinkSuggestion = ({
   const [items, setItems] = useState<SuggestedTripItem[]>([]);
   const [itemsLoading, setItemsLoading] = useState(false);
   const changeRef = useRef(onSelectionChange);
+  const pendingInitialSelection = useRef(initialSelection ?? null);
 
   useEffect(() => {
     changeRef.current = onSelectionChange;
   }, [onSelectionChange]);
 
   // A new date or transaction type invalidates the previous choice.
+  // On first mount, restore a selection supplied by a duplicate/deep link.
   useEffect(() => {
+    if (pendingInitialSelection.current && enabled) {
+      changeRef.current(pendingInitialSelection.current);
+      pendingInitialSelection.current = null;
+      return;
+    }
+    pendingInitialSelection.current = null;
     changeRef.current(null);
     setItems([]);
   }, [date, userId, enabled]);

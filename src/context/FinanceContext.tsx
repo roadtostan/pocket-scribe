@@ -84,11 +84,13 @@ type FinanceContextType = {
   
   addTransaction: (transaction: Omit<TransactionType, 'id' | 'bookId'>) => Promise<SaveTransactionResult>;
   deleteTransaction: (id: string) => Promise<SaveTransactionResult>;
-  addCategory: (category: Omit<CategoryType, 'id' | 'sortOrder'>) => void;
+  addCategory: (category: Omit<CategoryType, 'id' | 'sortOrder'>) => Promise<string | null>;
+  updateCategory: (id: string, updates: Partial<Pick<CategoryType, 'name' | 'icon'>>) => Promise<boolean>;
+  deleteCategory: (id: string) => Promise<boolean>;
   updateCategoryOrder: (categories: CategoryType[]) => Promise<void>;
-  addAccount: (name: string, type: AccountType['type'], balance: number) => void;
+  addAccount: (name: string, type: AccountType['type'], balance: number) => Promise<string | null>;
   updateAccount: (id: string, updates: Partial<Omit<AccountType, 'id' | 'bookId'>>) => void;
-  addMember: (member: Omit<MemberType, 'id' | 'bookId'>) => void;
+  addMember: (member: Omit<MemberType, 'id' | 'bookId'>) => Promise<string | null>;
   addBook: (name: string) => void;
   setCurrentBook: (book: BookType) => void;
   setSelectedDate: (date: Date) => void;
@@ -666,9 +668,60 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
           type: data.type as 'income' | 'expense' | 'both',
           sortOrder: data.sort_order || 0
         }]);
+        return data.id;
       }
+      return null;
     } catch (error) {
       console.error('Error adding category:', error);
+      return null;
+    }
+  };
+
+  const updateCategory = async (
+    id: string,
+    updates: Partial<Pick<CategoryType, 'name' | 'icon'>>,
+  ): Promise<boolean> => {
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .update(updates)
+        .eq('id', id)
+        .select()
+        .single();
+
+      if (error) throw error;
+      if (!data) return false;
+
+      setCategories(prev => prev.map(category => category.id === id
+        ? {
+            ...category,
+            name: data.name,
+            icon: data.icon,
+            type: data.type as CategoryType['type'],
+            sortOrder: data.sort_order ?? category.sortOrder,
+          }
+        : category));
+      return true;
+    } catch (error) {
+      console.error('Error updating category:', error);
+      return false;
+    }
+  };
+
+  const deleteCategory = async (id: string): Promise<boolean> => {
+    try {
+      const { error } = await supabase
+        .from('categories')
+        .delete()
+        .eq('id', id);
+
+      if (error) throw error;
+
+      setCategories(prev => prev.filter(category => category.id !== id));
+      return true;
+    } catch (error) {
+      console.error('Error deleting category:', error);
+      return false;
     }
   };
 
@@ -724,9 +777,12 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
           type: data.type as AccountType['type'],
           balance: data.balance
         }]);
+        return data.id;
       }
+      return null;
     } catch (error) {
       console.error('Error adding account:', error);
+      return null;
     }
   };
 
@@ -768,9 +824,12 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
           bookId: data.book_id,
           name: data.name
         }]);
+        return data.id;
       }
+      return null;
     } catch (error) {
       console.error('Error adding member:', error);
+      return null;
     }
   };
 
@@ -811,6 +870,8 @@ export const FinanceProvider: React.FC<FinanceProviderProps> = ({ children }) =>
     addTransaction,
     deleteTransaction,
     addCategory,
+    updateCategory,
+    deleteCategory,
     updateCategoryOrder,
     addAccount,
     updateAccount,

@@ -4,10 +4,13 @@ import Layout from '@/components/Layout';
 import TransactionForm from '@/components/TransactionForm';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { parseTransactionParams } from '@/lib/transactionDeepLink';
 
 const AddTransaction = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialValues = React.useMemo(() => parseTransactionParams(searchParams), [searchParams]);
   
   return (
     <Layout>
@@ -23,7 +26,7 @@ const AddTransaction = () => {
           </Button>
           <h1 className="text-2xl font-bold">Add Transaction</h1>
         </div>
-        <TransactionForm />
+        <TransactionForm initialValues={initialValues} />
       </div>
     </Layout>
   );

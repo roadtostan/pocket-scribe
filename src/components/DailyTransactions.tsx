@@ -4,8 +4,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useFinance } from '@/context/FinanceContext';
 import { Button } from "@/components/ui/button";
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, PlusCircle } from 'lucide-react';
 import { format, parseISO, isSameDay } from 'date-fns';
+import { buildTransactionPath } from '@/lib/transactionDeepLink';
 import { id } from 'date-fns/locale';
 import TransactionItem from './TransactionItem';
 
@@ -41,8 +42,19 @@ const DailyTransactions = () => {
       
       <Card>
         <CardHeader>
-          <CardTitle>
-            Transactions for {date && format(parseISO(date), 'EEEE, dd MMMM yyyy', { locale: id })}
+          <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              Transactions for {date && format(parseISO(date), 'EEEE, dd MMMM yyyy', { locale: id })}
+            </span>
+            {date && (
+              <Button
+                size="sm"
+                onClick={() => navigate(buildTransactionPath({ date }))}
+              >
+                <PlusCircle className="mr-2 h-4 w-4" />
+                Add transaction
+              </Button>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>

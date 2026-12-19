@@ -8,6 +8,7 @@ import { BookOpen, Pencil, Check, PlusCircle, Calendar, ChevronDown, Cake, Heart
 import MonthlySummary from '@/components/MonthlySummary';
 import TransactionList from '@/components/TransactionList';
 import { useNavigate } from 'react-router-dom';
+import { format } from 'date-fns';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import MonthYearPicker from '@/components/MonthYearPicker';
 import {
@@ -28,8 +29,9 @@ const Index = () => {
     books, 
     addBook, 
     setCurrentBook, 
-    fetchTransactionsForBook, 
-    fetchCategoriesForBook 
+    fetchTransactionsForBook,
+    fetchCategoriesForBook,
+    selectedDate,
   } = useFinance();
   const [isEditingBookName, setIsEditingBookName] = useState(false);
   const [bookName, setBookName] = useState(currentBook.name);
@@ -214,7 +216,7 @@ const Index = () => {
           
           <Button 
             className="w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white py-6 text-lg"
-            onClick={() => navigate('/add-transaction')}
+            onClick={() => navigate(`/add-transaction?date=${format(selectedDate, 'yyyy-MM-dd')}`)}
           >
             <PlusCircle className="mr-2" size={20} />
             Add Transaction

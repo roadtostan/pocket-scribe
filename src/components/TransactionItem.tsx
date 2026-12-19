@@ -4,9 +4,10 @@ import { useFinance, TransactionType, TransferTransactionType, type SaveTransact
 import { cn } from '@/lib/utils';
 import { formatCurrency } from '@/lib/formatCurrency';
 import CategoryIcon from './CategoryIcon';
-import { Trash2, Pencil } from 'lucide-react';
+import { Trash2, Pencil, Copy } from 'lucide-react';
 import { Button } from './ui/button';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { buildTransactionPath } from '@/lib/transactionDeepLink';
 import { toast } from 'sonner';
 import EditTransactionDialog from './EditTransactionDialog';
 import {
@@ -26,8 +27,9 @@ interface TransactionItemProps {
 }
 
 const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
-  const { categories, accounts, members, addTransaction, addTransferTransaction } = useFinance();
+  const { categories, accounts, members } = useFinance();
   const location = useLocation();
+  const navigate = useNavigate();
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -55,39 +57,31 @@ const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
     ? location.pathname.split('/')[2]
     : null;
 
-  /*
-  const handleDuplicate = async () => {
-    const today = new Date().toISOString().split('T')[0];
-    try {
-      if (transaction.type === 'transfer') {
-        const t = transaction as TransferTransactionType;
-        await addTransferTransaction({
-          fromAccountId: t.fromAccountId,
-          toAccountId: t.toAccountId,
-          amount: t.amount,
-          memberId: t.memberId,
-          date: today,
-          description: t.description || '',
-          type: 'transfer',
-        });
-      } else {
-        const t = transaction as TransactionType;
-        await addTransaction({
-          amount: t.amount,
-          type: t.type,
-          categoryId: t.categoryId,
-          accountId: t.accountId,
-          memberId: t.memberId,
-          date: today,
-          description: t.description || '',
-        });
-      }
-      toast.success('Transaction duplicated with today\'s date');
-    } catch {
-      toast.error('Failed to duplicate transaction');
-    }
+  const handleDuplicate = (event: React.MouseEvent) => {
+    event.preventDefault();
+    const base = {
+      amount: String(transaction.amount),
+      date: transaction.date,
+      memberId: transaction.memberId,
+      description: transaction.description || '',
+    };
+    const values = transaction.type === 'transfer'
+      ? {
+          ...base,
+          type: 'transfer' as const,
+          accountId: transaction.fromAccountId,
+          toAccountId: transaction.toAccountId,
+        }
+      : {
+          ...base,
+          type: transaction.type,
+          categoryId: transaction.categoryId,
+        };
+
+    // Opens the form prefilled for confirmation. Trip links are not copied by
+    // default; the existing trip suggestion can be used if the date still fits.
+    navigate(buildTransactionPath(values));
   };
-  */
 
   if (transaction.type === "transfer") {
     const fromAccount = accounts.find((a) => a.id === transaction.fromAccountId);
@@ -110,7 +104,16 @@ const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
               </div>
             </div>
           <div className="flex items-center gap-0">
-              
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={handleDuplicate}
+                aria-label="Duplicate transfer"
+                title="Duplicate"
+                className="text-gray-400 hover:text-primary h-8 w-8"
+              >
+                <Copy size={15} />
+              </Button>
               <Button
                 variant="ghost"
                 size="icon"
@@ -206,7 +209,16 @@ const TransactionItem = ({ transaction, onDelete }: TransactionItemProps) => {
             </div>
           </div>
         <div className="flex items-center gap-0">
-          
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={handleDuplicate}
+              aria-label="Duplicate transaction"
+              title="Duplicate"
+              className="text-gray-400 hover:text-primary h-8 w-8"
+            >
+              <Copy size={15} />
+            </Button>
             <Button
               variant="ghost"
               size="icon"

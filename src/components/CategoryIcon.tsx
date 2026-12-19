@@ -7,6 +7,7 @@ import {
   Loader
 } from 'lucide-react';
 import dynamicIconImports from 'lucide-react/dynamicIconImports';
+import { cn } from '@/lib/utils';
 
 interface CategoryIconProps {
   iconName: string;
@@ -35,30 +36,38 @@ const staticIconMap: Record<string, LucideIcon> = {
   receipt: Receipt,
 };
 
+// `lazy()` must be created once per icon. Creating it on every render made the
+// icon grid remount constantly and re-trigger the loading fallback.
+const dynamicIconCache = new Map<string, React.LazyExoticComponent<LucideIcon>>();
+
+const getDynamicIcon = (iconName: string): React.LazyExoticComponent<LucideIcon> => {
+  const cached = dynamicIconCache.get(iconName);
+  if (cached) return cached;
+
+  const loadIcon = dynamicIconImports[iconName as keyof typeof dynamicIconImports];
+  if (!loadIcon) {
+    return lazy(() => Promise.resolve({ default: Folder }));
+  }
+
+  const LazyIcon = lazy(() =>
+    loadIcon().then((module) => ({ default: module.default })),
+  );
+  dynamicIconCache.set(iconName, LazyIcon);
+  return LazyIcon;
+};
+
 const CategoryIcon: React.FC<CategoryIconProps> = ({ iconName, className, size = 20 }) => {
-  // First check if we have this icon in our static map for faster loading
-  if (staticIconMap[iconName]) {
-    const Icon = staticIconMap[iconName];
-    return <Icon className={className} size={size} />;
+  const StaticIcon = staticIconMap[iconName];
+  if (StaticIcon) {
+    return <StaticIcon className={className} size={size} />;
   }
-  
-  // If the icon name is in the dynamicIconImports, load it dynamically
-  if (dynamicIconImports[iconName]) {
-    const DynamicIcon = lazy(() => {
-      return dynamicIconImports[iconName]().then((mod) => ({ 
-        default: mod.default
-      }));
-    });
-    
-    return (
-      <Suspense fallback={<Loader className={`animate-spin ${className}`} size={size} />}>
-        <DynamicIcon className={className} size={size} />
-      </Suspense>
-    );
-  }
-  
-  // Fallback to Folder icon if not found
-  return <Folder className={className} size={size} />;
+
+  const DynamicIcon = getDynamicIcon(iconName);
+  return (
+    <Suspense fallback={<Loader className={cn('animate-spin', className)} size={size} />}>
+      <DynamicIcon className={className} size={size} />
+    </Suspense>
+  );
 };
 
 export default CategoryIcon;
